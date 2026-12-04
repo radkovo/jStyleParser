@@ -182,4 +182,112 @@ public class MediaTest
         assertTrue("MediaSpecAll matches the empty media query", (new MediaSpecAll()).matchesEmpty());
         assertFalse("MediaSpecNone does not match the empty media query", (new MediaSpecNone()).matchesEmpty());
     }
+
+    @Test
+    public void calcLengthMediaQuery() throws IOException, CSSException
+    {
+        StyleSheet ss = CSSFactory.parseString("@media (min-width : calc(768px)) { div {color: red} }", null);
+        assertEquals("There is one media rule", 1, ss.size());
+        List<MediaQuery> queries = ((RuleMedia) ss.get(0)).getMediaQueries();
+
+        MediaSpec spec = new MediaSpec("screen"); // default width is 1100px
+        assertTrue("Default desktop width (1100px) matches min-width: calc(768px)", spec.matchesOneOf(queries));
+
+        spec.setWidth(768f);
+        assertTrue("Width 768px matches min-width: calc(768px)", spec.matchesOneOf(queries));
+
+        spec.setWidth(767f);
+        assertFalse("Width 767px does not match min-width: calc(768px)", spec.matchesOneOf(queries));
+    }
+
+    @Test
+    public void calcLengthExpressions() throws IOException, CSSException
+    {
+        StyleSheet ss = CSSFactory.parseString(
+                "@media (min-width: calc(40em + 128px)) { div { color: red; } } "
+                + "@media (max-width: calc(400px * 2 - 32px)) { div { color: blue; } } "
+                + "@media (min-width: calc((1000px + 536px) / 2)) { div { color: green; } }", null);
+        assertEquals("There are three media rules", 3, ss.size());
+
+        List<MediaQuery> minExpr = ((RuleMedia) ss.get(0)).getMediaQueries(); // 40 * 16 + 128 = 768px
+        List<MediaQuery> maxExpr = ((RuleMedia) ss.get(1)).getMediaQueries(); // 400 * 2 - 32 = 768px
+        List<MediaQuery> parenExpr = ((RuleMedia) ss.get(2)).getMediaQueries(); // (1000 + 536) / 2 = 768px
+
+        MediaSpec spec = new MediaSpec("screen");
+        spec.setWidth(768f);
+        assertTrue("768px matches min-width: calc(40em + 128px)", spec.matchesOneOf(minExpr));
+        assertTrue("768px matches max-width: calc(400px * 2 - 32px)", spec.matchesOneOf(maxExpr));
+        assertTrue("768px matches min-width: calc((1000px + 536px) / 2)", spec.matchesOneOf(parenExpr));
+
+        spec.setWidth(767f);
+        assertFalse("767px does not match min-width: calc(40em + 128px)", spec.matchesOneOf(minExpr));
+        assertTrue("767px matches max-width: calc(400px * 2 - 32px)", spec.matchesOneOf(maxExpr));
+        assertFalse("767px does not match min-width: calc((1000px + 536px) / 2)", spec.matchesOneOf(parenExpr));
+
+        spec.setWidth(769f);
+        assertTrue("769px matches min-width: calc(40em + 128px)", spec.matchesOneOf(minExpr));
+        assertFalse("769px does not match max-width: calc(400px * 2 - 32px)", spec.matchesOneOf(maxExpr));
+    }
+
+    @Test
+    public void calcInvalidLengthAndNullUnit() throws IOException, CSSException
+    {
+        StyleSheet ss = CSSFactory.parseString(
+                "@media (min-width: calc(50% + 10px)) { div { color: red; } } "
+                + "@media (min-width: calc(768)) { div { color: red; } } "
+                + "@media (min-width: calc(768px + 10)) { div { color: red; } } "
+                + "@media (min-width: calc(768px / 0)) { div { color: red; } } "
+                + "@media (min-width: calc(50vw)) { div { color: red; } }", null);
+        assertEquals("There are five media rules", 5, ss.size());
+
+        MediaSpec spec = new MediaSpec("screen");
+        for (int i = 0; i < ss.size(); i++)
+        {
+            List<MediaQuery> queries = ((RuleMedia) ss.get(i)).getMediaQueries();
+            assertFalse("Invalid calc media query [" + i + "] must not match", spec.matchesOneOf(queries));
+        }
+
+        // Programmatically constructed terms with null unit must not throw NPE
+        MediaExpression lenExpr = CSSFactory.getRuleFactory().createMediaExpression();
+        lenExpr.setFeature("min-width");
+        lenExpr.unlock();
+        lenExpr.add(tf.createLength(100f));
+        assertFalse("Length with null unit must not match", spec.matches(lenExpr));
+
+        MediaExpression resExpr = CSSFactory.getRuleFactory().createMediaExpression();
+        resExpr.setFeature("min-resolution");
+        resExpr.unlock();
+        resExpr.add(tf.createResolution(96f));
+        assertFalse("Resolution with null unit must not match", spec.matches(resExpr));
+    }
+
+    @Test
+    public void calcResolutionIntegerAndRatio() throws IOException, CSSException
+    {
+        StyleSheet ss = CSSFactory.parseString(
+                "@media (min-resolution: calc(96dpi * 2)) { div { color: red; } } "
+                + "@media (min-color: calc(4 + 4)) { div { color: blue; } } "
+                + "@media (aspect-ratio: calc(8 * 2) / calc(4 * 2)) { div { color: green; } }", null);
+        assertEquals("There are three media rules", 3, ss.size());
+
+        MediaSpec spec = new MediaSpec("screen"); // resolution=96dpi, color=8, width=1100, height=850
+        assertFalse("96dpi does not match min-resolution: calc(96dpi * 2)",
+                spec.matchesOneOf(((RuleMedia) ss.get(0)).getMediaQueries()));
+        spec.setResolution(192f);
+        assertTrue("192dpi matches min-resolution: calc(96dpi * 2)",
+                spec.matchesOneOf(((RuleMedia) ss.get(0)).getMediaQueries()));
+
+        assertTrue("color=8 matches min-color: calc(4 + 4)",
+                spec.matchesOneOf(((RuleMedia) ss.get(1)).getMediaQueries()));
+        spec.setColor(7);
+        assertFalse("color=7 does not match min-color: calc(4 + 4)",
+                spec.matchesOneOf(((RuleMedia) ss.get(1)).getMediaQueries()));
+
+        spec.setDimensions(1600f, 800f);
+        assertTrue("1600x800 matches aspect-ratio: calc(8 * 2) / calc(4 * 2)",
+                spec.matchesOneOf(((RuleMedia) ss.get(2)).getMediaQueries()));
+        spec.setDimensions(1000f, 800f);
+        assertFalse("1000x800 does not match aspect-ratio: calc(8 * 2) / calc(4 * 2)",
+                spec.matchesOneOf(((RuleMedia) ss.get(2)).getMediaQueries()));
+    }
 }

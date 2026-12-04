@@ -11,6 +11,7 @@ import java.util.Locale;
 import java.util.Map;
 
 import cz.vutbr.web.css.Term.Operator;
+import cz.vutbr.web.csskit.CalcArgs;
 
 
 /**
@@ -600,7 +601,14 @@ public class MediaSpec
             Term<?> term2 = e.get(1);
             if (term1 instanceof TermInteger && term2 instanceof TermInteger
                     && (((TermInteger) term2).getOperator() == Operator.SLASH))
-                return ((TermInteger) term1).getValue() / ((TermInteger) term2).getValue();
+            {
+                Integer v1 = intValue((TermInteger) term1);
+                Integer v2 = intValue((TermInteger) term2);
+                if (v1 != null && v2 != null && v2 != 0)
+                    return (float) v1 / (float) v2;
+                else
+                    return null;
+            }
             else
                 return null;
         }
@@ -611,15 +619,15 @@ public class MediaSpec
     /**
      * Obtains the integer specified by the given media query expression.
      * @param e The media query expression specifying an integer.
-     * @return The length converted to pixels or {@code null} when the value cannot be converted to integer. 
+     * @return The integer value or {@code null} when the value cannot be converted to integer. 
      */
     protected Integer getExpressionInteger(MediaExpression e)
     {
-        if (e.size() == 1) //the length requires exactly one value
+        if (e.size() == 1) //the integer requires exactly one value
         {
             Term<?> term = e.get(0);
             if (term instanceof TermInteger)
-                return ((TermInteger) term).getIntValue();
+                return intValue((TermInteger) term);
             else
                 return null;
         }
@@ -646,6 +654,27 @@ public class MediaSpec
             return null;
     }
     
+    /**
+     * Obtains the integer value from a CSS integer term, evaluating {@code calc()} if necessary.
+     * @param spec the CSS integer specification
+     * @return the integer value or {@code null} when the value is invalid
+     */
+    protected Integer intValue(TermInteger spec)
+    {
+        if (spec == null)
+            return null;
+        if (spec instanceof TermCalc)
+        {
+            Float val = evaluateCalcScalar((TermCalc) spec);
+            if (val == null)
+                return null;
+            return Math.round(val);
+        }
+        if (spec.getValue() == null)
+            return null;
+        return spec.getIntValue();
+    }
+
     /** 
      * Converts a length from a CSS length to 'px'.
      * @param spec the CSS length specification
@@ -653,8 +682,16 @@ public class MediaSpec
      */
     protected Float pxLength(TermLength spec)
     {
-        float nval = spec.getValue();
-        TermLength.Unit unit = spec.getUnit();
+        if (spec == null)
+            return null;
+        if (spec instanceof TermCalc)
+            return evaluateCalcLength((TermCalc) spec);
+
+        Float val = spec.getValue();
+        TermNumeric.Unit unit = spec.getUnit();
+        if (val == null || unit == null)
+            return null;
+        float nval = val;
         
         switch (unit)
         {
@@ -688,8 +725,16 @@ public class MediaSpec
      */
     protected Float dpiResolution(TermResolution spec)
     {
-        float nval = spec.getValue();
-        TermLength.Unit unit = spec.getUnit();
+        if (spec == null)
+            return null;
+        if (spec instanceof TermCalc)
+            return evaluateCalcResolution((TermCalc) spec);
+
+        Float val = spec.getValue();
+        TermNumeric.Unit unit = spec.getUnit();
+        if (val == null || unit == null)
+            return null;
+        float nval = val;
         
         switch (unit)
         {
@@ -702,6 +747,201 @@ public class MediaSpec
             default:
                 return null;
         }
+    }
+
+    private Float evaluateCalcLength(TermCalc calc)
+    {
+        return evaluateCalc(calc, TermNumeric.Unit.Type.length, 1, new MediaCalcEvaluator() {
+            @Override
+            protected Float resolveDimension(TermFloatValue val)
+            {
+                if (val instanceof TermLength)
+                    return pxLength((TermLength) val);
+                return null;
+            }
+        });
+    }
+
+    private Float evaluateCalcResolution(TermCalc calc)
+    {
+        return evaluateCalc(calc, TermNumeric.Unit.Type.resolution, 1, new MediaCalcEvaluator() {
+            @Override
+            protected Float resolveDimension(TermFloatValue val)
+            {
+                if (val instanceof TermResolution)
+                    return dpiResolution((TermResolution) val);
+                return null;
+            }
+        });
+    }
+
+    private Float evaluateCalcScalar(TermCalc calc)
+    {
+        return evaluateCalc(calc, TermNumeric.Unit.Type.none, 0, new MediaCalcEvaluator() {
+            @Override
+            protected Float resolveDimension(TermFloatValue val)
+            {
+                return null;
+            }
+        });
+    }
+
+    private Float evaluateCalc(TermCalc calc, TermNumeric.Unit.Type expectedType, int expectedDim,
+            MediaCalcEvaluator evaluator)
+    {
+        CalcArgs args = calc.getArgs();
+        if (!isValidCalcArgs(args) || args.getType() != expectedType)
+            return null;
+        try
+        {
+            CalcValue res = args.evaluate(evaluator);
+            if (res == null || res.dimension != expectedDim || !Float.isFinite(res.value))
+                return null;
+            return res.value;
+        }
+        catch (IllegalArgumentException e)
+        {
+            return null;
+        }
+    }
+
+    private static boolean isValidCalcArgs(CalcArgs args)
+    {
+        if (args == null || !args.isValid() || args.isEmpty())
+            return false;
+        int depth = 0;
+        for (Term<?> t : args)
+        {
+            if (t instanceof TermFloatValue)
+            {
+                depth++;
+            }
+            else if (t instanceof TermOperator)
+            {
+                Character opVal = ((TermOperator) t).getValue();
+                if (opVal == null)
+                    return false;
+                char op = opVal;
+                if (op == '~')
+                {
+                    if (depth < 1)
+                        return false;
+                }
+                else if (op == '+' || op == '-' || op == '*' || op == '/')
+                {
+                    if (depth < 2)
+                        return false;
+                    depth--;
+                }
+                else
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                return false;
+            }
+        }
+        return depth == 1;
+    }
+
+    private static final class CalcValue
+    {
+        final float value;
+        final int dimension;
+
+        CalcValue(float value, int dimension)
+        {
+            this.value = value;
+            this.dimension = dimension;
+        }
+    }
+
+    private static abstract class MediaCalcEvaluator implements CalcArgs.Evaluator<CalcValue>
+    {
+        @Override
+        public CalcValue evaluateArgument(TermFloatValue val)
+        {
+            // TermCalc must be checked before TermInteger/TermLength because TermCalcIntegerImpl implements TermInteger (which extends TermLength)
+            if (val instanceof TermCalc)
+            {
+                CalcArgs nested = ((TermCalc) val).getArgs();
+                if (!isValidCalcArgs(nested))
+                    throw new IllegalArgumentException("Invalid nested calc() expression");
+                CalcValue res = nested.evaluate(this);
+                if (res == null)
+                    throw new IllegalArgumentException("Invalid nested calc() result");
+                return res;
+            }
+            if (val instanceof TermNumber || val instanceof TermInteger)
+            {
+                Float f = val.getValue();
+                if (f == null || !Float.isFinite(f))
+                    throw new IllegalArgumentException("Invalid numeric value in calc()");
+                return new CalcValue(f, 0);
+            }
+            Float resolved = resolveDimension(val);
+            if (resolved == null || !Float.isFinite(resolved))
+                throw new IllegalArgumentException("Unsupported value in calc()");
+            return new CalcValue(resolved, 1);
+        }
+
+        @Override
+        public CalcValue evaluateOperator(CalcValue val1, CalcValue val2, TermOperator op)
+        {
+            if (op == null || op.getValue() == null)
+                throw new IllegalArgumentException("Missing operator in calc()");
+            float result;
+            int dim;
+            switch (op.getValue())
+            {
+                case '+':
+                    if (val1.dimension != val2.dimension)
+                        throw new IllegalArgumentException("Incompatible calc() dimensions for +");
+                    result = val1.value + val2.value;
+                    dim = val1.dimension;
+                    break;
+                case '-':
+                    if (val1.dimension != val2.dimension)
+                        throw new IllegalArgumentException("Incompatible calc() dimensions for -");
+                    result = val1.value - val2.value;
+                    dim = val1.dimension;
+                    break;
+                case '*':
+                    if (val1.dimension != 0 && val2.dimension != 0)
+                        throw new IllegalArgumentException("Cannot multiply two dimensional values in calc()");
+                    result = val1.value * val2.value;
+                    dim = val1.dimension + val2.dimension;
+                    break;
+                case '/':
+                    if (val2.dimension != 0 || val2.value == 0.0f)
+                        throw new IllegalArgumentException("Invalid divisor in calc()");
+                    result = val1.value / val2.value;
+                    dim = val1.dimension;
+                    break;
+                default:
+                    throw new IllegalArgumentException("Unknown operator in calc(): " + op);
+            }
+            if (!Float.isFinite(result))
+                throw new IllegalArgumentException("Non-finite result in calc()");
+            return new CalcValue(result, dim);
+        }
+
+        @Override
+        public CalcValue evaluateOperator(CalcValue val, TermOperator op)
+        {
+            if (op != null && op.getValue() != null && op.getValue() == '~')
+                return new CalcValue(-val.value, val.dimension);
+            throw new IllegalArgumentException("Unknown unary operator in calc(): " + op);
+        }
+
+        /**
+         * Resolves a dimensional term (such as length or resolution) into base scalar units.
+         * @param val the term to resolve
+         * @return the resolved value or {@code null} if unsupported
+         */
+        protected abstract Float resolveDimension(TermFloatValue val);
     }
     
     //===============================================================================================
