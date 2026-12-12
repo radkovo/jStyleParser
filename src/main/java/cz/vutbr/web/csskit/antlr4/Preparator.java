@@ -50,7 +50,18 @@ public interface Preparator {
 	 * @param media List of media assigned to rule
 	 * @return RuleMedia 
 	 */
-	public RuleBlock<?> prepareRuleMedia(List<RuleSet> rules, List<MediaQuery> media);
+	public RuleBlock<?> prepareRuleMedia(List<RuleBlock<?>> rules, List<MediaQuery> media);
+
+	/**
+	 * Creates RuleLayer, representing a {@code @layer} statement or block.
+	 * @param rules Rules encapsulated by this RuleLayer (ignored for statements)
+	 * @param layerNameSegments List of layer names, each as a list of unescaped segments
+	 * @param isStatement {@code true} for {@code @layer a, b;}, {@code false} for block rules
+	 * @return RuleLayer
+	 */
+	public default RuleBlock<?> prepareRuleLayer(List<RuleBlock<?>> rules, List<List<String>> layerNameSegments, boolean isStatement) {
+		return null;
+	}
 	
 	/**
 	 * Creates RulePage, block of rules associated with specific page 

@@ -53,6 +53,12 @@ public interface RuleFactory {
 	RuleMedia createMedia();
 
 	/**
+	 * Creates CSS cascade layer rule
+	 * @return New CSS layer rule
+	 */
+	RuleLayer createLayer();
+
+	/**
 	 * Creates a CSS media query
 	 * @return New CSS media query
 	 */

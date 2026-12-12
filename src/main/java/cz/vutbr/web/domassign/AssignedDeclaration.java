@@ -16,6 +16,7 @@ public class AssignedDeclaration extends DeclarationImpl implements Declaration 
 	
 	protected CombinedSelector.Specificity spec;
 	protected StyleSheet.Origin origin;
+	protected int layerOrder;
 
 	/**
 	 * Creates assigned declaration from specificity and shallow copy of declaration
@@ -23,9 +24,21 @@ public class AssignedDeclaration extends DeclarationImpl implements Declaration 
 	 * @param spec Specificity
 	 */
 	public AssignedDeclaration(Declaration d, CombinedSelector.Specificity spec, StyleSheet.Origin origin) {
+		this(d, spec, origin, Integer.MAX_VALUE);
+	}
+
+	/**
+	 * Creates assigned declaration from specificity, origin, layer order, and shallow copy of declaration
+	 * @param d Declaration to be shallow-copied
+	 * @param spec Specificity
+	 * @param origin Style sheet origin
+	 * @param layerOrder Finalized cascade layer order ({@code Integer.MAX_VALUE} for unlayered)
+	 */
+	public AssignedDeclaration(Declaration d, CombinedSelector.Specificity spec, StyleSheet.Origin origin, int layerOrder) {
 		super(d);
 		this.spec = spec;
 		this.origin = origin;
+		this.layerOrder = layerOrder;
 	}
 	
 	/**
@@ -34,7 +47,11 @@ public class AssignedDeclaration extends DeclarationImpl implements Declaration 
 	 * @param s CombinedSelector, which's specificity is computed inside
 	 */
 	public AssignedDeclaration(Declaration d, CombinedSelector s, StyleSheet.Origin origin) {
-		this(d, s.computeSpecificity(), origin);
+		this(d, s.computeSpecificity(), origin, Integer.MAX_VALUE);
+	}
+
+	public int getLayerOrder() {
+		return layerOrder;
 	}
 	
 	@Override
@@ -45,11 +62,33 @@ public class AssignedDeclaration extends DeclarationImpl implements Declaration 
 		
 		AssignedDeclaration o = (AssignedDeclaration) other;
 
+		// 1. Origin & importance
 		int res = getOriginOrder() - o.getOriginOrder();
-		if (res == 0)
-			return this.spec.compareTo(o.spec);
-		else
+		if (res != 0)
 			return res;
+
+		// 2. Ensure same importance before layer inversion (Origin.AGENT maps both to 1)
+		int impCmp = Boolean.compare(this.important, o.important);
+		if (impCmp != 0)
+			return impCmp;
+
+		// 3. Inline style (Level.A) beats all stylesheet rules (layered or unlayered)
+		//    for both normal and !important declarations per CSS Cascade 5
+		int inlineCmp = Integer.compare(
+				this.spec.get(CombinedSelector.Specificity.Level.A),
+				o.spec.get(CombinedSelector.Specificity.Level.A));
+		if (inlineCmp != 0)
+			return inlineCmp;
+
+		// 4. Cascade layer order (normal: higher wins; !important: lower wins)
+		int layerCmp = this.important
+				? Integer.compare(o.layerOrder, this.layerOrder)
+				: Integer.compare(this.layerOrder, o.layerOrder);
+		if (layerCmp != 0)
+			return layerCmp;
+
+		// 5. Selector specificity
+		return this.spec.compareTo(o.spec);
 	}
 
 	/**
@@ -87,6 +126,7 @@ public class AssignedDeclaration extends DeclarationImpl implements Declaration 
 	public int hashCode() {
 		final int prime = 31;
 		int result = super.hashCode();
+		result = prime * result + layerOrder;
 		result = prime * result + ((spec == null) ? 0 : spec.hashCode());
 		return result;
 	}
@@ -103,6 +143,8 @@ public class AssignedDeclaration extends DeclarationImpl implements Declaration 
 		if (!(obj instanceof AssignedDeclaration))
 			return false;
 		AssignedDeclaration other = (AssignedDeclaration) obj;
+		if (layerOrder != other.layerOrder)
+			return false;
 		if (spec == null) {
 			if (other.spec != null)
 				return false;

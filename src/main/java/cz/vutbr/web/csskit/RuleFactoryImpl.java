@@ -14,6 +14,7 @@ import cz.vutbr.web.css.RuleFactory;
 import cz.vutbr.web.css.RuleFontFace;
 import cz.vutbr.web.css.RuleImport;
 import cz.vutbr.web.css.RuleKeyframes;
+import cz.vutbr.web.css.RuleLayer;
 import cz.vutbr.web.css.RuleMargin;
 import cz.vutbr.web.css.RuleMedia;
 import cz.vutbr.web.css.RulePage;
@@ -77,6 +78,11 @@ public class RuleFactoryImpl implements RuleFactory {
 	 */
 	public RuleMedia createMedia() {
 		return new RuleMediaImpl();
+	}
+
+	@Override
+	public RuleLayer createLayer() {
+		return new RuleLayerImpl();
 	}
 
 	public MediaQuery createMediaQuery() {

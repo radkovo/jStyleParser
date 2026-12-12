@@ -88,12 +88,13 @@ statement
 
 atstatement
 	: CHARSET
-	| IMPORT S* import_uri S* media? SEMICOLON
+	| IMPORT S* import_uri S* import_layer? media? SEMICOLON
 	| page
     | VIEWPORT S* LCURLY S* declarations RCURLY
 	| FONTFACE S* LCURLY S* declarations RCURLY
 	| MEDIA S* media? LCURLY S* (media_rule S*)* RCURLY
 	| KEYFRAMES S* keyframes_name S* LCURLY S* (keyframe_block S*)* RCURLY
+	| layer
 	| unknown_atrule
 	;
     catch [RecognitionException re] {
@@ -108,6 +109,49 @@ import_uri
     ;
     catch [RecognitionException re] {
         log.error("Recognition exception | import_uri | should be empty");
+    }
+
+import_layer
+    : {_input.LT(1).getText().equalsIgnoreCase("layer")}? IDENT S*
+    | {_input.LT(1).getText().equalsIgnoreCase("layer")}? FUNCTION S* layer_name S* RPAREN S*
+    | {_input.LT(1).getText().equalsIgnoreCase("layer")}? FUNCTION S* any* RPAREN S*
+    ;
+    catch [RecognitionException re] {
+        log.error("PARSING import_layer ERROR | consume until SEMICOLON");
+        IntervalSet intervalSet = new IntervalSet(SEMICOLON);
+        getCSSErrorHandler().consumeUntil(this, intervalSet, CSSLexerState.RecoveryMode.BALANCED, null);
+        _localctx.addErrorNode(this.getTokenFactory().create(INVALID_STATEMENT, "INVALID_STATEMENT"));
+    }
+
+layer
+    @init {
+        CSSLexerState begin = getCurrentLexerState(_localctx.getStart());
+    }
+    : LAYER S* (layer_name (S* COMMA S* layer_name)* S*)?
+      ( SEMICOLON
+      | LCURLY S* (layer_rule S*)* RCURLY
+      )
+    ;
+    catch [RecognitionException re] {
+        log.error("PARSING layer ERROR | consume until RCURLY or SEMICOLON");
+        IntervalSet intervalSet = new IntervalSet(RCURLY, SEMICOLON);
+        getCSSErrorHandler().consumeUntilBalancedAtRule(this, intervalSet, begin);
+        _localctx.addErrorNode(this.getTokenFactory().create(INVALID_ATSTATEMENT, "INVALID_ATSTATEMENT"));
+    }
+
+layer_name
+    : MINUS? MINUS? IDENT CLASSKEYWORD*
+    ;
+    catch [RecognitionException re] {
+        log.error("Recognition exception | layer_name | should be empty");
+    }
+
+layer_rule
+    : statement
+    | SEMICOLON
+    ;
+    catch [RecognitionException re] {
+        log.error("Recognition exception | layer_rule | should be empty");
     }
 
 page

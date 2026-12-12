@@ -123,4 +123,38 @@ public class CSSErrorStrategy extends DefaultErrorStrategy {
             }
         } while (!finish);
     }
+
+    /**
+     * Consumes tokens until a balanced terminator in {@code follow} is reached at the
+     * starting curly nesting level, or stops without consuming if an enclosing block closes.
+     */
+    protected void consumeUntilBalancedAtRule(Parser recognizer, IntervalSet follow, CSSLexerState begin) {
+        int targetNest = (begin != null) ? begin.curlyNest : 0;
+        TokenStream input = recognizer.getInputStream();
+        while (true) {
+            Token next = input.LT(1);
+            if (!(next instanceof CSSToken)) {
+                break;
+            }
+            CSSToken t = (CSSToken) next;
+            if (t.getType() == Token.EOF) {
+                logger.trace("token eof ");
+                break;
+            }
+            CSSLexerState s = t.getLexerState();
+            if (!s.aposOpen && !s.quotOpen && s.parenNest == 0 && s.sqNest == 0) {
+                if (s.curlyNest < targetNest) {
+                    // Enclosing block closed; leave this RCURLY for the parent rule
+                    break;
+                }
+                if (s.curlyNest == targetNest && follow.contains(t.getType())) {
+                    logger.trace("Skipped balanced terminator: {}", t);
+                    input.consume();
+                    break;
+                }
+            }
+            logger.trace("Skipped: {}", t);
+            input.consume();
+        }
+    }
 }

@@ -321,7 +321,7 @@ public class Analyzer {
 				{
     				// add to main list
     				for (Declaration d : rule)
-    					eldecl.add(new AssignedDeclaration(d, spec, origin));
+    					eldecl.add(new AssignedDeclaration(d, spec, origin, orule.getLayerOrder()));
 				}
 				else
 				{
@@ -329,7 +329,7 @@ public class Analyzer {
 				    pseudos.add(pseudo);
 				    // add to pseudo lists
                     for (Declaration d : rule)
-                        declarations.addDeclaration(e, pseudo, new AssignedDeclaration(d, spec, origin));
+                        declarations.addDeclaration(e, pseudo, new AssignedDeclaration(d, spec, origin, orule.getLayerOrder()));
 				}
 
 			}
@@ -458,10 +458,16 @@ public class Analyzer {
 	public static final class OrderedRule implements Comparable<OrderedRule> {
 	    private final RuleSet rule;
         private final int order;
+        private final AnalyzerUtil.LayerNode layerNode;
 	    
         public OrderedRule(RuleSet rule, int order) {
+            this(rule, order, null);
+        }
+
+        OrderedRule(RuleSet rule, int order, AnalyzerUtil.LayerNode layerNode) {
             this.rule = rule;
             this.order = order;
+            this.layerNode = layerNode;
         }
 
         public RuleSet getRule() {
@@ -470,6 +476,10 @@ public class Analyzer {
 
         public int getOrder() {
             return order;
+        }
+
+        public int getLayerOrder() {
+            return (layerNode != null) ? layerNode.getOrder() : Integer.MAX_VALUE;
         }
 
         public int compareTo(OrderedRule o) {

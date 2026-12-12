@@ -4,8 +4,9 @@ import java.util.Collections;
 import java.util.List;
 
 import cz.vutbr.web.css.MediaQuery;
+import cz.vutbr.web.css.PrettyOutput;
+import cz.vutbr.web.css.RuleBlock;
 import cz.vutbr.web.css.RuleMedia;
-import cz.vutbr.web.css.RuleSet;
 import cz.vutbr.web.css.StyleSheet;
 
 /**
@@ -15,7 +16,7 @@ import cz.vutbr.web.css.StyleSheet;
  * @author Jan Svercl, VUT Brno, 2008
  * 
  */
-public class RuleMediaImpl extends AbstractRuleBlock<RuleSet> implements RuleMedia {
+public class RuleMediaImpl extends AbstractRuleBlock<RuleBlock<?>> implements RuleMedia {
   
 	/** List of medias */
 	protected List<MediaQuery> media;
@@ -42,9 +43,9 @@ public class RuleMediaImpl extends AbstractRuleBlock<RuleSet> implements RuleMed
     public void setStyleSheet(StyleSheet stylesheet)
     {
         super.setStyleSheet(stylesheet);
-        //assign the style sheet recursively to the contained rule sets
-        for (RuleSet set : list)
-            set.setStyleSheet(stylesheet);
+        //assign the style sheet recursively to the contained rules
+        for (RuleBlock<?> rule : list)
+            rule.setStyleSheet(stylesheet);
     }
 
     @Override
@@ -64,7 +65,9 @@ public class RuleMediaImpl extends AbstractRuleBlock<RuleSet> implements RuleMed
     	// append rules
     	sb = OutputUtil.appendTimes(sb, OutputUtil.DEPTH_DELIM, depth);
     	sb.append(OutputUtil.RULE_OPENING);
-    	sb = OutputUtil.appendList(sb, list, OutputUtil.RULE_DELIM, depth + 1);
+    	@SuppressWarnings({ "unchecked", "rawtypes" })
+    	List<PrettyOutput> rules = (List) list;
+    	sb = OutputUtil.appendList(sb, rules, OutputUtil.RULE_DELIM, depth + 1);
     	sb.append(OutputUtil.RULE_CLOSING);
     	
     	return sb.toString();

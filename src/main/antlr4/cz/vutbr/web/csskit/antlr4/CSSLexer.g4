@@ -251,6 +251,10 @@ FONTFACE
   : '@font-face'
   ;
 
+LAYER
+  : '@layer'
+  ;
+
 /** Keyword beginning with '@' */
 ATKEYWORD
 	: '@' MINUS? IDENT_MACR

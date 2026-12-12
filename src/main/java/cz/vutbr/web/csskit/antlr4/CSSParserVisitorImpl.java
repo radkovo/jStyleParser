@@ -17,6 +17,7 @@ import org.antlr.v4.runtime.tree.*;
 
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Stack;
 import java.util.stream.Collectors;
@@ -43,6 +44,8 @@ public class CSSParserVisitorImpl implements CSSParserVisitor<Object>, CSSParser
     // structures after parsing
     private List<String> importPaths = new ArrayList<>();
     private List<List<MediaQuery>> importMedia = new ArrayList<>();
+    private List<List<String>> importLayers = new ArrayList<>();
+    private List<Integer> importPositions = new ArrayList<>();
     private RuleList rules = null;
     private List<MediaQuery> mediaQueryList = null;
 
@@ -206,6 +209,16 @@ public class CSSParserVisitorImpl implements CSSParserVisitor<Object>, CSSParser
         return importMedia;
     }
 
+    @Override
+    public List<List<String>> getImportLayers() {
+        return importLayers;
+    }
+
+    @Override
+    public List<Integer> getImportPositions() {
+        return importPositions;
+    }
+
 
     /**
      * Constructor
@@ -364,17 +377,35 @@ public class CSSParserVisitorImpl implements CSSParserVisitor<Object>, CSSParser
         //import
         else if (ctx.IMPORT() != null) {
             List<cz.vutbr.web.css.MediaQuery> im = null;
+            List<String> ilayer = null;
+            boolean invalidImportLayer = false;
+            if (ctx.import_layer() != null) {
+                if (ctxHasErrorNode(ctx.import_layer())) {
+                    invalidImportLayer = true;
+                } else if (ctx.import_layer().IDENT() != null) {
+                    ilayer = Collections.emptyList();
+                } else if (ctx.import_layer().layer_name() != null) {
+                    ilayer = visitLayer_name(ctx.import_layer().layer_name());
+                    if (ilayer == null || ilayer.isEmpty()) {
+                        invalidImportLayer = true;
+                    }
+                } else {
+                    invalidImportLayer = true;
+                }
+            }
             if (ctx.media() != null) {
                 im = visitMedia(ctx.media());
             }
             ctx.import_uri();
             String iuri = visitImport_uri(ctx.import_uri());
-            if (!this.preventImports && iuri != null) {
+            if (!this.preventImports && iuri != null && !invalidImportLayer) {
                 if (log.isDebugEnabled()) {
                     log.debug("Adding import: {}", iuri);
                 }
                 importMedia.add(im);
                 importPaths.add(iuri);
+                importLayers.add(ilayer);
+                importPositions.add(this.rules != null ? this.rules.size() : 0);
             } else {
                 if (log.isDebugEnabled()) {
                     log.debug("Ignoring import: {}", iuri);
@@ -406,22 +437,28 @@ public class CSSParserVisitorImpl implements CSSParserVisitor<Object>, CSSParser
         else if (ctx.MEDIA() != null) {
 
             List<cz.vutbr.web.css.MediaQuery> mediaList = null;
-            List<cz.vutbr.web.css.RuleSet> rules = null;
+            List<cz.vutbr.web.css.RuleBlock<?>> rules = null;
             if (ctx.media() != null) {
                 mediaList = visitMedia(ctx.media());
             }
+            boolean prevPreventImports = this.preventImports;
+            this.preventImports = true;
             if (ctx.media_rule() != null) {
                 rules = new ArrayList<>();
                 for (CSSParser.Media_ruleContext mr : ctx.media_rule()) {
                     RuleBlock<?> rs = visitMedia_rule(mr);
                     if (rs != null) {
-                        rules.add((RuleSet) rs);
+                        rules.add(rs);
                     }
                 }
             }
             atstmt = preparator.prepareRuleMedia(rules, mediaList);
-            if (atstmt != null)
-                this.preventImports = true;
+            if (atstmt == null)
+                this.preventImports = prevPreventImports;
+        }
+        //layer
+        else if (ctx.layer() != null) {
+            atstmt = visitLayer(ctx.layer());
         }
         //keyframes
         else if (ctx.KEYFRAMES() != null) {
@@ -697,7 +734,7 @@ public class CSSParserVisitorImpl implements CSSParserVisitor<Object>, CSSParser
      *
      media_rule
      : ruleset
-     | atstatement //invalid statement
+     | atstatement
      ;
      */
     public RuleBlock<?> visitMedia_rule(CSSParser.Media_ruleContext ctx) {
@@ -707,6 +744,10 @@ public class CSSParserVisitorImpl implements CSSParserVisitor<Object>, CSSParser
             statement_stack.push(new statement_scope());
             rules = visitRuleset(ctx.ruleset());
             statement_stack.pop();
+        } else if (ctx.atstatement() != null) {
+            statement_stack.push(new statement_scope());
+            rules = visitAtstatement(ctx.atstatement());
+            statement_stack.pop();
         } else {
             if (log.isDebugEnabled()) {
                 log.debug("Skiping invalid statement in media");
@@ -715,6 +756,129 @@ public class CSSParserVisitorImpl implements CSSParserVisitor<Object>, CSSParser
         logLeave("media_rule");
         //could be null
         return rules;
+    }
+
+    @Override
+    public Object visitImport_layer(CSSParser.Import_layerContext ctx) {
+        if (ctx == null || ctxHasErrorNode(ctx)) {
+            return null;
+        }
+        if (ctx.IDENT() != null) {
+            return Collections.emptyList();
+        }
+        if (ctx.layer_name() != null) {
+            return visitLayer_name(ctx.layer_name());
+        }
+        return null;
+    }
+
+    @Override
+    public RuleBlock<?> visitLayer(CSSParser.LayerContext ctx) {
+        logEnter("layer: ", ctx);
+        if (ctx == null || ctxHasErrorNode(ctx)) {
+            logLeave("layer");
+            return null;
+        }
+
+        List<List<String>> allSegments = new ArrayList<>();
+        if (ctx.layer_name() != null) {
+            for (CSSParser.Layer_nameContext lnc : ctx.layer_name()) {
+                List<String> segs = visitLayer_name(lnc);
+                if (segs == null || segs.isEmpty()) {
+                    if (log.isDebugEnabled()) {
+                        log.debug("Skipping @layer with invalid layer name");
+                    }
+                    logLeave("layer");
+                    return null;
+                }
+                allSegments.add(segs);
+            }
+        }
+
+        RuleBlock<?> result = null;
+        if (ctx.SEMICOLON() != null) {
+            if (allSegments.isEmpty()) {
+                if (log.isDebugEnabled()) {
+                    log.debug("Skipping empty @layer; statement");
+                }
+                logLeave("layer");
+                return null;
+            }
+            // CSS Cascade 5 allows @layer statements before @import
+            result = preparator.prepareRuleLayer(null, allSegments, true);
+        } else if (ctx.LCURLY() != null) {
+            if (allSegments.size() > 1) {
+                if (log.isDebugEnabled()) {
+                    log.debug("Skipping @layer block with multiple layer names");
+                }
+                logLeave("layer");
+                return null;
+            }
+            this.preventImports = true;
+            List<RuleBlock<?>> childRules = new ArrayList<>();
+            if (ctx.layer_rule() != null) {
+                for (CSSParser.Layer_ruleContext lrctx : ctx.layer_rule()) {
+                    RuleBlock<?> rb = visitLayer_rule(lrctx);
+                    if (rb != null) {
+                        childRules.add(rb);
+                    }
+                }
+            }
+            result = preparator.prepareRuleLayer(childRules, allSegments, false);
+        }
+
+        logLeave("layer");
+        return result;
+    }
+
+    @Override
+    public List<String> visitLayer_name(CSSParser.Layer_nameContext ctx) {
+        if (ctx == null || ctxHasErrorNode(ctx) || ctx.IDENT() == null) {
+            return null;
+        }
+        List<String> segments = new ArrayList<>();
+        StringBuilder first = new StringBuilder();
+        if (ctx.MINUS() != null) {
+            for (TerminalNode minus : ctx.MINUS()) {
+                first.append(minus.getText());
+            }
+        }
+        first.append(extractTextUnescaped(ctx.IDENT().getText()));
+        String firstSeg = first.toString();
+        if (firstSeg.isEmpty() || isCssWideKeyword(firstSeg)) {
+            return null;
+        }
+        segments.add(firstSeg);
+
+        if (ctx.CLASSKEYWORD() != null) {
+            for (TerminalNode ck : ctx.CLASSKEYWORD()) {
+                String seg = extractTextUnescaped(ck.getText());
+                if (seg.isEmpty() || isCssWideKeyword(seg)) {
+                    return null;
+                }
+                segments.add(seg);
+            }
+        }
+        return segments;
+    }
+
+    @Override
+    public RuleBlock<?> visitLayer_rule(CSSParser.Layer_ruleContext ctx) {
+        logEnter("layer_rule: ", ctx);
+        RuleBlock<?> rb = null;
+        if (ctx != null && ctx.statement() != null) {
+            rb = visitStatement(ctx.statement());
+        }
+        logLeave("layer_rule");
+        return rb;
+    }
+
+    private static boolean isCssWideKeyword(String ident) {
+        return "initial".equalsIgnoreCase(ident)
+                || "inherit".equalsIgnoreCase(ident)
+                || "unset".equalsIgnoreCase(ident)
+                || "revert".equalsIgnoreCase(ident)
+                || "revert-layer".equalsIgnoreCase(ident);
     }
 
     @Override

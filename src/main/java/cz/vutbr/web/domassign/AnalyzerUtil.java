@@ -3,8 +3,11 @@ package cz.vutbr.web.domassign;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.slf4j.Logger;
@@ -21,6 +24,7 @@ import cz.vutbr.web.css.MediaQuery;
 import cz.vutbr.web.css.MediaSpec;
 import cz.vutbr.web.css.NodeData;
 import cz.vutbr.web.css.Rule;
+import cz.vutbr.web.css.RuleLayer;
 import cz.vutbr.web.css.RuleMedia;
 import cz.vutbr.web.css.RuleSet;
 import cz.vutbr.web.css.Selector;
@@ -142,8 +146,27 @@ public final class AnalyzerUtil {
 	static void classifyAllSheets(final List<StyleSheet> sheets, final Holder rules, final MediaSpec mediaspec)
 	{
 		final Counter orderCounter = new Counter();
-	    for (final StyleSheet sheet : sheets)
-	        classifyRules(sheet, mediaspec, rules, orderCounter);
+		final Map<StyleSheet.Origin, LayerNode> originLayers = new EnumMap<>(StyleSheet.Origin.class);
+	    for (final StyleSheet sheet : sheets) {
+	        StyleSheet.Origin origin = (sheet.getOrigin() != null) ? sheet.getOrigin() : StyleSheet.Origin.AUTHOR;
+	        LayerNode root = originLayers.get(origin);
+	        if (root == null) {
+	            root = new LayerNode();
+	            originLayers.put(origin, root);
+	        }
+	        classifyRuleList(sheet, mediaspec, rules, orderCounter, root);
+	    }
+	    for (LayerNode root : originLayers.values()) {
+	        root.finalizeChildOrders();
+	    }
+
+		// logging
+		if (log.isDebugEnabled()) {
+			log.debug("For media \"{}\" we have {} rules", mediaspec, rules.contentCount());
+			if(log.isTraceEnabled()) {
+				log.trace("Detailed view: \n{}", rules);
+			}
+		}
 	}
 	
 	static boolean elementSelectorMatches(final Selector s, final Element e, final ElementMatcher matcher, final MatchCondition matchCond) {
@@ -184,8 +207,9 @@ public final class AnalyzerUtil {
                 {
                     // add to the resulting list
                     final CombinedSelector.Specificity spec = s.computeSpecificity();
+                    final int layerOrder = orule.getLayerOrder();
                     for (final Declaration d : rule)
-                        eldecl.add(new AssignedDeclaration(d, spec, origin));
+                        eldecl.add(new AssignedDeclaration(d, spec, origin, layerOrder));
                 }
             }
         }
@@ -431,6 +455,54 @@ public final class AnalyzerUtil {
 		}
 	}
 
+	static final class LayerNode {
+		private final Map<String, LayerNode> namedChildren = new HashMap<>();
+		private final List<LayerNode> children = new ArrayList<>();
+		private int order = Integer.MAX_VALUE;
+
+		LayerNode getOrCreatePath(List<String> segments) {
+			LayerNode cur = this;
+			for (String seg : segments) {
+				cur = cur.getOrCreateChild(seg);
+			}
+			return cur;
+		}
+
+		private LayerNode getOrCreateChild(String name) {
+			LayerNode child = namedChildren.get(name);
+			if (child == null) {
+				child = new LayerNode();
+				namedChildren.put(name, child);
+				children.add(child);
+			}
+			return child;
+		}
+
+		LayerNode createAnonymousChild() {
+			LayerNode child = new LayerNode();
+			children.add(child);
+			return child;
+		}
+
+		void finalizeChildOrders() {
+			Counter counter = new Counter();
+			for (LayerNode child : children) {
+				child.assignOrders(counter);
+			}
+		}
+
+		private void assignOrders(Counter counter) {
+			for (LayerNode child : children) {
+				child.assignOrders(counter);
+			}
+			this.order = counter.getAndIncrement();
+		}
+
+		int getOrder() {
+			return order;
+		}
+	}
+
 	private static class Counter {
 		private int count = 0;
 		public int getAndIncrement() {
@@ -438,27 +510,24 @@ public final class AnalyzerUtil {
 		}
 	}
 
-	private static void insertClassified(final Holder holder, final List<HolderSelector> hs, final RuleSet value, final Counter orderCounter) {
+	private static void insertClassified(final Holder holder, final List<HolderSelector> hs, final RuleSet value,
+			final Counter orderCounter, final LayerNode layerNode) {
 		for (final HolderSelector h : hs)
-			holder.insert(h.item, h.key, new OrderedRule(value, orderCounter.getAndIncrement()));
+			holder.insert(h.item, h.key, new OrderedRule(value, orderCounter.getAndIncrement(), layerNode));
 	}
 
 	/**
-	 * Divides rules in sheet into different categories to be easily and more
-	 * quickly parsed afterward
-	 * 
-	 * @param sheet The style sheet to be classified
-     * @param mediaspec The specification of the media for evaluating the media queries.
-	 * @param orderCounter 
+	 * Recursively divides rules in a rule container into holder categories while tracking cascade layers.
 	 */
-	private static void classifyRules(final StyleSheet sheet, final MediaSpec mediaspec, final Holder rules, final Counter orderCounter) {
+	private static void classifyRuleList(final Iterable<? extends Rule<?>> ruleList, final MediaSpec mediaspec,
+			final Holder rules, final Counter orderCounter, final LayerNode currentLayer) {
 
-		for (final Rule<?> rule : sheet) {
+		for (final Rule<?> rule : ruleList) {
 			// this rule conforms to all media
 			if (rule instanceof RuleSet) {
 				final RuleSet ruleset = (RuleSet) rule;
 				for (final CombinedSelector s : ruleset.getSelectors()) {
-					insertClassified(rules, classifySelector(s), ruleset, orderCounter);
+					insertClassified(rules, classifySelector(s), ruleset, orderCounter, currentLayer);
 				}
 			}
 			// this rule conforms to different media
@@ -481,22 +550,29 @@ public final class AnalyzerUtil {
 				
                 if (mediaValid)
                 {
-    				// for all rules in media set
-    				for (final RuleSet ruleset : rulemedia) {
-    					// for all selectors in there
-    					for (final CombinedSelector s : ruleset.getSelectors()) {
-   							insertClassified(rules, classifySelector(s), ruleset, orderCounter);
-    					}
-    				}
+                    classifyRuleList(rulemedia, mediaspec, rules, orderCounter, currentLayer);
                 }
 			}
-		}
-
-		// logging
-		if (log.isDebugEnabled()) {
-			log.debug("For media \"{}\" we have {} rules", mediaspec, rules.contentCount());
-			if(log.isTraceEnabled()) {
-				log.trace("Detailed view: \n{}", rules);
+			else if (rule instanceof RuleLayer) {
+				final RuleLayer rulelayer = (RuleLayer) rule;
+				if (rulelayer.isStatement()) {
+					for (final List<String> segs : rulelayer.getLayerNameSegments()) {
+						if (segs != null && !segs.isEmpty()) {
+							currentLayer.getOrCreatePath(segs);
+						}
+					}
+				} else {
+					final LayerNode targetLayer;
+					if (rulelayer.isAnonymous()) {
+						targetLayer = currentLayer.createAnonymousChild();
+					} else {
+						List<List<String>> allSegs = rulelayer.getLayerNameSegments();
+						targetLayer = (!allSegs.isEmpty() && !allSegs.get(0).isEmpty())
+								? currentLayer.getOrCreatePath(allSegs.get(0))
+								: currentLayer.createAnonymousChild();
+					}
+					classifyRuleList(rulelayer, mediaspec, rules, orderCounter, targetLayer);
+				}
 			}
 		}
 	}

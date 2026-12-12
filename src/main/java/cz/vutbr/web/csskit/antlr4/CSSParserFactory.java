@@ -9,6 +9,8 @@ import org.w3c.dom.Element;
 
 import java.io.IOException;
 import java.net.URL;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -146,24 +148,73 @@ public class CSSParserFactory {
         CSSParser parser = createParser(source, network, encoding, type, base);
         CSSParserExtractor extractor = parse(parser, type, preparator, media);
 
-        for (int i = 0; i < extractor.getImportPaths().size(); i++) {
-            String path = extractor.getImportPaths().get(i);
-            List<MediaQuery> imedia = extractor.getImportMedia().get(i);
+        RuleList extractedRules = extractor.getRules();
+        List<String> importPaths = extractor.getImportPaths();
+        List<List<MediaQuery>> importMedia = extractor.getImportMedia();
+        List<List<String>> importLayers = extractor.getImportLayers();
+        List<Integer> importPositions = extractor.getImportPositions();
 
-            if (((imedia == null || imedia.isEmpty()) && CSSFactory.getAutoImportMedia().matchesEmpty()) //no media query specified
-                    || CSSFactory.getAutoImportMedia().matchesOneOf(imedia)) //or some media query matches to the autoload media spec
-            {
-                URL url = DataURLHandler.createURL(base, path);
-                try {
-                    parseAndImport(url, network, encoding, SourceType.URL, sheet, preparator, url, imedia);
-                } catch (IOException e) {
-                    log.warn("Couldn't read imported style sheet: {}", e.getMessage());
+        int ruleIdx = 0;
+        for (int i = 0; i < importPaths.size(); i++) {
+            int importPos = (i < importPositions.size()) ? importPositions.get(i) : 0;
+            while (extractedRules != null && ruleIdx < importPos && ruleIdx < extractedRules.size()) {
+                sheet.add(extractedRules.get(ruleIdx++));
+            }
+
+            String path = importPaths.get(i);
+            List<MediaQuery> imedia = importMedia.get(i);
+            List<String> ilayer = (i < importLayers.size()) ? importLayers.get(i) : null;
+            boolean mediaMatches = ((imedia == null || imedia.isEmpty()) && CSSFactory.getAutoImportMedia().matchesEmpty()) //no media query specified
+                    || CSSFactory.getAutoImportMedia().matchesOneOf(imedia); //or some media query matches to the autoload media spec
+
+            if (ilayer == null) {
+                if (mediaMatches) {
+                    URL url = DataURLHandler.createURL(base, path);
+                    try {
+                        parseAndImport(url, network, encoding, SourceType.URL, sheet, preparator, url, imedia);
+                    } catch (IOException e) {
+                        log.warn("Couldn't read imported style sheet: {}", e.getMessage());
+                    }
+                } else {
+                    log.trace("Skipping import {} (media not matching)", path);
                 }
-            } else
-                log.trace("Skipping import {} (media not matching)", path);
+            } else {
+                RuleLayer rl = CSSFactory.getRuleFactory().createLayer();
+                rl.setStatement(false);
+                if (!ilayer.isEmpty()) {
+                    rl.setLayerNameSegments(Collections.singletonList(ilayer));
+                }
+                if (mediaMatches) {
+                    StyleSheet tempSheet = (StyleSheet) CSSFactory.getRuleFactory().createStyleSheet().unlock();
+                    URL url = DataURLHandler.createURL(base, path);
+                    try {
+                        parseAndImport(url, network, encoding, SourceType.URL, tempSheet, preparator, url, null);
+                    } catch (IOException e) {
+                        log.warn("Couldn't read imported style sheet: {}", e.getMessage());
+                    }
+                    if (!tempSheet.isEmpty()) {
+                        if (imedia != null && !imedia.isEmpty()) {
+                            RuleMedia rm = CSSFactory.getRuleFactory().createMedia();
+                            rm.setMediaQueries(imedia);
+                            rm.replaceAll(new ArrayList<>(tempSheet.asList()));
+                            rl.unlock();
+                            rl.add(rm);
+                        } else {
+                            rl.replaceAll(new ArrayList<>(tempSheet.asList()));
+                        }
+                    }
+                } else {
+                    log.trace("Skipping import {} content (media not matching), preserving layer", path);
+                }
+                sheet.add(rl);
+            }
         }
 
-        return addRulesToStyleSheet(extractor.getRules(), sheet);
+        while (extractedRules != null && ruleIdx < extractedRules.size()) {
+            sheet.add(extractedRules.get(ruleIdx++));
+        }
+
+        return sheet;
     }
 
     // creates the parser

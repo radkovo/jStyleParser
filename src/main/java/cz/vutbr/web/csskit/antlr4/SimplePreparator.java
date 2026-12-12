@@ -1,6 +1,7 @@
 package cz.vutbr.web.csskit.antlr4;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 import org.slf4j.Logger;
@@ -16,6 +17,7 @@ import cz.vutbr.web.css.RuleBlock;
 import cz.vutbr.web.css.RuleFactory;
 import cz.vutbr.web.css.RuleFontFace;
 import cz.vutbr.web.css.RuleKeyframes;
+import cz.vutbr.web.css.RuleLayer;
 import cz.vutbr.web.css.RuleMargin;
 import cz.vutbr.web.css.RuleMedia;
 import cz.vutbr.web.css.RulePage;
@@ -75,7 +77,7 @@ public class SimplePreparator implements Preparator {
 		return (RuleBlock<?>) rs;
 	}
 
-	public RuleBlock<?> prepareRuleMedia(List<RuleSet> rules, List<MediaQuery> media) {
+	public RuleBlock<?> prepareRuleMedia(List<RuleBlock<?>> rules, List<MediaQuery> media) {
 
 		if (rules == null || rules.isEmpty()) {
                         if (log.isDebugEnabled()) {
@@ -93,6 +95,18 @@ public class SimplePreparator implements Preparator {
 		log.info("Create @media as with:\n{}", rm);
 
 		return (RuleBlock<?>) rm;
+	}
+
+	@Override
+	public RuleBlock<?> prepareRuleLayer(List<RuleBlock<?>> rules, List<List<String>> layerNameSegments, boolean isStatement) {
+		RuleLayer rl = rf.createLayer();
+		rl.setStatement(isStatement);
+		rl.setLayerNameSegments(layerNameSegments != null ? layerNameSegments : Collections.emptyList());
+		if (!isStatement && rules != null && !rules.isEmpty()) {
+			rl.replaceAll(rules);
+		}
+		log.info("Create @layer as with:\n{}", rl);
+		return rl;
 	}
 
     @Override
