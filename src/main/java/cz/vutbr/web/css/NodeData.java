@@ -256,6 +256,29 @@ public interface NodeData {
 	public NodeData push(Declaration d);
 
 	/**
+	 * Obtains the computed custom properties (CSS variables) of the node. These are assigned by
+	 * the analyzer when the style is computed and they include the custom properties inherited
+	 * from the parent element. The returned object is immutable.
+	 * 
+	 * @return the custom properties; never {@code null}
+	 */
+	public default CustomProperties getCustomProperties() {
+	    return CustomProperties.EMPTY;
+	}
+
+	/**
+	 * Assigns the computed custom properties (CSS variables) of the node. This is normally
+	 * called by the analyzer only. Note that the custom properties are not affected by
+	 * {@link #push(Declaration)}, {@link #inheritFrom(NodeData)} or {@link #concretize()}.
+	 * 
+	 * @param properties the custom properties; {@code null} is treated as {@link CustomProperties#EMPTY}
+	 * @return Modified instance
+	 */
+	public default NodeData setCustomProperties(CustomProperties properties) {
+	    throw new UnsupportedOperationException("Custom properties are not supported by " + getClass().getName());
+	}
+
+	/**
 	 * Returns the names of all the that are available in the current node.
 	 *  
 	 * @return the name of the properties.

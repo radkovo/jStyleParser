@@ -18,6 +18,7 @@ import org.w3c.dom.traversal.TreeWalker;
 
 import cz.vutbr.web.css.CSSFactory;
 import cz.vutbr.web.css.CombinedSelector;
+import cz.vutbr.web.css.CustomProperties;
 import cz.vutbr.web.css.Declaration;
 import cz.vutbr.web.css.ElementMatcher;
 import cz.vutbr.web.css.MatchCondition;
@@ -143,17 +144,21 @@ public class Analyzer {
 			protected void processNode(StyleMap result, Node current, Object source) {
 
 			    NodeData main = CSSFactory.createNodeData();
+			    final NodeData parentData = (inherit) ? result.get((Element) walker.parentNode(), null) : null;
+			    final CustomProperties parentVars = (parentData != null) ? parentData.getCustomProperties() : CustomProperties.EMPTY;
 			    
 				// for all declarations available in the main list (pseudo=null)
 				List<Declaration> declarations = ((DeclarationMap) source).get((Element) current, null);
+				final CustomProperties vars = AnalyzerUtil.computeCustomProperties(declarations, parentVars);
 				if (declarations != null) 
 				{
-					for (Declaration d : declarations) {
+					for (Declaration d : AnalyzerUtil.substituteVars(declarations, vars)) {
 						main.push(d);
 					}
 					if (inherit)
-						main.inheritFrom(result.get((Element) walker.parentNode(), null));
+						main.inheritFrom(parentData);
 				}
+				main.setCustomProperties(vars);
 				// concretize values and store them
 				result.put((Element) current, null, main.concretize());
 				
@@ -162,13 +167,15 @@ public class Analyzer {
 				{
 				    NodeData pdata = CSSFactory.createNodeData();
 	                declarations = ((DeclarationMap) source).get((Element) current, pseudo);
+	                final CustomProperties pvars = AnalyzerUtil.computeCustomProperties(declarations, vars);
 	                if (declarations != null) 
 	                {
-	                    for (Declaration d : declarations) {
+	                    for (Declaration d : AnalyzerUtil.substituteVars(declarations, pvars)) {
 	                        pdata.push(d);
 	                    }
                         pdata.inheritFrom(main); //always inherit from the main element style
 	                }
+	                pdata.setCustomProperties(pvars);
 	                // concretize values and store them
 	                result.put((Element) current, pseudo, pdata.concretize());
 				}

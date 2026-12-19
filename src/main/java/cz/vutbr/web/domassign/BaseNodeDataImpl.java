@@ -6,6 +6,7 @@ package cz.vutbr.web.domassign;
 
 import cz.vutbr.web.css.CSSFactory;
 import cz.vutbr.web.css.CSSProperty;
+import cz.vutbr.web.css.CustomProperties;
 import cz.vutbr.web.css.NodeData;
 import cz.vutbr.web.css.SupportedCSS;
 import cz.vutbr.web.css.Term;
@@ -24,6 +25,20 @@ public abstract class BaseNodeDataImpl implements NodeData {
     
     protected static DeclarationTransformer transformer = CSSFactory.getDeclarationTransformer();
     protected static SupportedCSS css = CSSFactory.getSupportedCSS();
+    
+    /** Computed custom properties (CSS variables) of the node. The object itself is immutable. */
+    protected CustomProperties customProperties = CustomProperties.EMPTY;
+    
+    @Override
+    public CustomProperties getCustomProperties() {
+        return customProperties;
+    }
+
+    @Override
+    public NodeData setCustomProperties(CustomProperties properties) {
+        this.customProperties = (properties == null) ? CustomProperties.EMPTY : properties;
+        return this;
+    }
     
     @Override
     public <T extends CSSProperty> T getSpecifiedProperty(String name) {
