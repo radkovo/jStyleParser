@@ -236,4 +236,29 @@ public class CSSVariableTest {
         assertEquals(tf.createColor(255, 0, 0), stateless.getValue(TermColor.class, "color"));
     }
 
+    @Test
+    public void testCustomPropertyCaseSensitivity() throws IOException, CSSException, SAXException {
+        String html = "<div id='a'></div>";
+        String css = "#a { --MyColor: red; COLOR: var(--MyColor); background-color: var(--mycolor, blue); }";
+
+        Document doc = parseHtml(html);
+        ElementMap elements = new ElementMap(doc);
+        StyleSheet ss = CSSFactory.parseString(css, null);
+
+        // Declaration preserves case for custom properties and lowercases standard properties
+        RuleSet rule = (RuleSet) ss.get(0);
+        assertEquals("--MyColor", rule.get(0).getProperty());
+        assertEquals("color", rule.get(1).getProperty());
+        assertEquals("--MyColor", ((TermFunction.Var) rule.get(1).get(0)).getProperty());
+        assertEquals("--mycolor", ((TermFunction.Var) rule.get(2).get(0)).getProperty());
+
+        DirectAnalyzer da = new DirectAnalyzer(ss);
+        NodeData data = da.getElementStyle(elements.getElementById("a"), null, "screen");
+
+        assertTrue(data.getCustomProperties().contains("--MyColor"));
+        assertFalse(data.getCustomProperties().contains("--mycolor"));
+        assertEquals(tf.createColor(255, 0, 0), data.getValue(TermColor.class, "color"));
+        assertEquals(tf.createColor(0, 0, 255), data.getValue(TermColor.class, "background-color"));
+    }
+
 }
