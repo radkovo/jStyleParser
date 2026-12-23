@@ -3,13 +3,18 @@ package cz.vutbr.web.csskit.fn;
 import cz.vutbr.web.css.*;
 import cz.vutbr.web.csskit.TermFunctionImpl;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
+/**
+ * The {@code var(--name[, fallback])} function. Everything after the first comma is the fallback
+ * value; it may consist of any number of terms including further commas.
+ */
 public class VarImpl extends TermFunctionImpl implements TermFunction.Var {
 
     private String property;
-    private Term<?> defaultTerm;
-    private boolean emptyValueFallback;
+    private List<Term<?>> defaultTerms;
 
     public VarImpl() {
         setValid(false); //arguments are required
@@ -22,48 +27,42 @@ public class VarImpl extends TermFunctionImpl implements TermFunction.Var {
 
     @Override
     public Term<?> getDefaultTerm() {
-        return defaultTerm;
+        return (defaultTerms != null && defaultTerms.size() == 1) ? defaultTerms.get(0) : null;
+    }
+
+    @Override
+    public List<Term<?>> getDefaultTerms() {
+        return defaultTerms;
     }
 
     @Override
     public boolean hasEmptyValueFallback() {
-        return emptyValueFallback;
+        return defaultTerms != null && defaultTerms.isEmpty();
     }
 
     @Override
     public TermList setValue(List<Term<?>> value)
     {
         super.setValue(value);
-        List<List<Term<?>>> args = getSeparatedArgs(DEFAULT_ARG_SEP);
-        if (args != null && !args.isEmpty()) {
-            boolean valid = args.size() < 3;
-            List<Term<?>> propertyTerm = args.get(0);
-            if (propertyTerm.size() == 1 && propertyTerm.get(0) instanceof TermIdent) {
-                TermIdent ident = (TermIdent) propertyTerm.get(0);
-                if (ident.getValue().startsWith("--")) {
-                    property = ident.getValue();
-                } else {
-                    valid = false;
-                }
-            } else {
-                valid = false;
-            }
-            if (args.size() > 1) {
-                List<Term<?>> defaultTerms = args.get(1);
-                if (defaultTerms.size() == 1) {
-                    this.defaultTerm = defaultTerms.get(0);
-                } else if (defaultTerms.isEmpty()) {
-                    emptyValueFallback = true;
-                } else {
-                    valid = false;
-                }
-            }
-            setValid(valid);
-            if (DEFAULT_ARG_SEP.equals(value.get(value.size() - 1))) {
-                // Needed because getSeparatedArgs ignores empty lists of terms
-                emptyValueFallback = true;
+        property = null;
+        defaultTerms = null;
+
+        final List<Term<?>> terms = getValue();
+        final int sep = terms.indexOf(DEFAULT_ARG_SEP);
+        final List<Term<?>> nameTerms = (sep < 0) ? terms : terms.subList(0, sep);
+
+        boolean valid = false;
+        if (nameTerms.size() == 1 && nameTerms.get(0) instanceof TermIdent) {
+            final String name = ((TermIdent) nameTerms.get(0)).getValue();
+            if (name != null && name.startsWith("--") && name.length() > 2) {
+                property = name;
+                valid = true;
             }
         }
+        if (sep >= 0) {
+            defaultTerms = Collections.unmodifiableList(new ArrayList<>(terms.subList(sep + 1, terms.size())));
+        }
+        setValid(valid);
         return this;
     }
 }

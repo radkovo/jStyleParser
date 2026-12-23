@@ -6,6 +6,7 @@ import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -17,6 +18,7 @@ import org.w3c.dom.Node;
 
 import cz.vutbr.web.css.CSSFactory;
 import cz.vutbr.web.css.CombinedSelector;
+import cz.vutbr.web.css.CustomProperties;
 import cz.vutbr.web.css.Declaration;
 import cz.vutbr.web.css.ElementMatcher;
 import cz.vutbr.web.css.MatchCondition;
@@ -31,6 +33,14 @@ import cz.vutbr.web.css.Selector;
 import cz.vutbr.web.css.Selector.PseudoClassType;
 import cz.vutbr.web.css.Selector.PseudoElementType;
 import cz.vutbr.web.css.StyleSheet;
+import cz.vutbr.web.css.Term;
+import cz.vutbr.web.css.TermColor;
+import cz.vutbr.web.css.TermFactory;
+import cz.vutbr.web.css.TermFunction;
+import cz.vutbr.web.css.TermIdent;
+import cz.vutbr.web.css.TermList;
+import cz.vutbr.web.css.TermOperator;
+import cz.vutbr.web.css.TermRect;
 import cz.vutbr.web.domassign.Analyzer.Holder;
 import cz.vutbr.web.domassign.Analyzer.HolderItem;
 import cz.vutbr.web.domassign.Analyzer.HolderSelector;
@@ -67,7 +77,27 @@ public final class AnalyzerUtil {
 
     public static NodeData getElementStyle(Element el, PseudoElementType pseudo, final ElementMatcher matcher, MatchCondition matchCond, OrderedRule[] applicableRules)
     {
-    	return makeNodeData(computeDeclarations(el, pseudo, applicableRules, matcher, matchCond));
+        return getElementStyle(el, pseudo, matcher, matchCond, applicableRules, CustomProperties.EMPTY);
+    }
+
+    /**
+     * Computes the style of an element with custom property (CSS variable) resolution.
+     *
+     * @param el the DOM element
+     * @param pseudo a pseudo element or {@code null}
+     * @param matcher the element matcher
+     * @param matchCond the match condition
+     * @param applicableRules the applicable rules for the element
+     * @param parentVars the resolved custom properties inherited from the parent element (or {@code null})
+     * @return the computed style including the element's resolved {@link CustomProperties}
+     */
+    public static NodeData getElementStyle(Element el, PseudoElementType pseudo, final ElementMatcher matcher, MatchCondition matchCond, OrderedRule[] applicableRules, CustomProperties parentVars)
+    {
+        final List<Declaration> decls = computeDeclarations(el, pseudo, applicableRules, matcher, matchCond);
+        final CustomProperties vars = computeCustomProperties(decls, parentVars);
+        final NodeData data = makeNodeData(substituteVars(decls, vars));
+        data.setCustomProperties(vars);
+        return data;
     }
 
 	public static OrderedRule[] getApplicableRules(final Element e, final Holder holder, final RuleSet[] elementRuleSets)
@@ -138,6 +168,346 @@ public final class AnalyzerUtil {
         
         return main;
 	}
+
+    /**
+     * Computes the resolved custom properties for an element from its sorted declarations and
+     * the parent element's custom properties.
+     *
+     * @param decls the element's declarations sorted in cascade order (may be {@code null})
+     * @param parentVars the parent's resolved custom properties (may be {@code null})
+     * @return the element's immutable {@link CustomProperties}
+     */
+    public static CustomProperties computeCustomProperties(final List<Declaration> decls, CustomProperties parentVars)
+    {
+        if (parentVars == null)
+            parentVars = CustomProperties.EMPTY;
+        if (decls == null || decls.isEmpty())
+            return parentVars;
+
+        Map<String, List<Term<?>>> declared = null;
+        for (final Declaration d : decls) {
+            final String prop = d.getProperty();
+            if (prop != null && prop.startsWith("--")) {
+                if (declared == null)
+                    declared = new LinkedHashMap<>();
+                declared.put(prop, d.asList());
+            }
+        }
+        if (declared == null)
+            return parentVars;
+
+        final Map<String, List<Term<?>>> resolvedLocal = new LinkedHashMap<>();
+        final Set<String> visiting = new HashSet<>();
+        final Set<String> invalid = new HashSet<>();
+
+        for (final String prop : declared.keySet()) {
+            resolveCustomProperty(prop, declared, parentVars, resolvedLocal, visiting, invalid);
+        }
+
+        final Map<String, List<Term<?>>> merged = new LinkedHashMap<>(parentVars.asMap());
+        for (final String inv : invalid)
+            merged.remove(inv);
+        merged.putAll(resolvedLocal);
+        return CustomProperties.of(merged);
+    }
+
+    /**
+     * Substitutes {@code var()} references in the given declarations using the provided custom
+     * properties, and filters out custom property ({@code --*}) declarations.
+     * Original declarations are never mutated.
+     *
+     * @param decls the element's declarations (may be {@code null})
+     * @param vars the element's resolved custom properties (may be {@code null})
+     * @return the list of declarations ready to be pushed into {@link NodeData}
+     */
+    public static List<Declaration> substituteVars(final List<Declaration> decls, CustomProperties vars)
+    {
+        if (decls == null || decls.isEmpty())
+            return Collections.emptyList();
+        if (vars == null)
+            vars = CustomProperties.EMPTY;
+
+        boolean hasCustomOrVar = false;
+        for (final Declaration d : decls) {
+            final String prop = d.getProperty();
+            if ((prop != null && prop.startsWith("--")) || containsVar(d)) {
+                hasCustomOrVar = true;
+                break;
+            }
+        }
+        if (!hasCustomOrVar)
+            return decls;
+
+        final CustomProperties resolvedVars = vars;
+        final VarResolver resolver = resolvedVars::get;
+        final List<Declaration> result = new ArrayList<>(decls.size());
+        for (final Declaration d : decls) {
+            final String prop = d.getProperty();
+            if (prop != null && prop.startsWith("--"))
+                continue;
+            if (!containsVar(d)) {
+                result.add(d);
+                continue;
+            }
+            final List<Term<?>> substituted = substituteDeclarationTerms(d.asList(), resolver);
+            if (substituted == null || substituted.isEmpty()) {
+                result.add(copyWithTerms(d, Collections.singletonList(CSSFactory.getTermFactory().createIdent("unset"))));
+            } else {
+                result.add(copyWithTerms(d, substituted));
+            }
+        }
+        return result;
+    }
+
+    @FunctionalInterface
+    private interface VarResolver {
+        List<Term<?>> resolve(String name);
+    }
+
+    private static List<Term<?>> resolveCustomProperty(
+            final String name,
+            final Map<String, List<Term<?>>> declared,
+            final CustomProperties parentVars,
+            final Map<String, List<Term<?>>> resolvedLocal,
+            final Set<String> visiting,
+            final Set<String> invalid)
+    {
+        if (invalid.contains(name))
+            return null;
+        if (resolvedLocal.containsKey(name))
+            return resolvedLocal.get(name);
+        if (!declared.containsKey(name))
+            return parentVars.get(name);
+        if (!visiting.add(name)) {
+            invalid.add(name);
+            return null;
+        }
+
+        final List<Term<?>> rawTerms = declared.get(name);
+        List<Term<?>> resolved = null;
+        if (rawTerms.size() == 1 && rawTerms.get(0) instanceof TermIdent) {
+            final String kw = ((TermIdent) rawTerms.get(0)).getValue();
+            if ("initial".equalsIgnoreCase(kw)) {
+                visiting.remove(name);
+                invalid.add(name);
+                return null;
+            } else if ("inherit".equalsIgnoreCase(kw) || "unset".equalsIgnoreCase(kw)) {
+                visiting.remove(name);
+                final List<Term<?>> pv = parentVars.get(name);
+                if (pv == null) {
+                    invalid.add(name);
+                    return null;
+                }
+                resolvedLocal.put(name, pv);
+                return pv;
+            }
+        }
+
+        if (!containsVar(rawTerms)) {
+            resolved = rawTerms;
+        } else {
+            resolved = substituteDeclarationTerms(rawTerms,
+                    ref -> resolveCustomProperty(ref, declared, parentVars, resolvedLocal, visiting, invalid));
+        }
+
+        visiting.remove(name);
+        if (resolved == null || invalid.contains(name)) {
+            invalid.add(name);
+            return null;
+        }
+        resolvedLocal.put(name, resolved);
+        return resolved;
+    }
+
+    private static boolean containsVar(final List<Term<?>> terms)
+    {
+        for (final Term<?> t : terms) {
+            if (t instanceof TermFunction.Var)
+                return true;
+            if (t instanceof TermList && containsVar((TermList) t))
+                return true;
+        }
+        return false;
+    }
+
+    private static List<Term<?>> substituteDeclarationTerms(final List<Term<?>> terms, final VarResolver resolver)
+    {
+        final List<Term<?>> result = new ArrayList<>(terms.size());
+        for (final Term<?> t : terms) {
+            if (t instanceof TermFunction.Var) {
+                if (!appendResolvedVarToDeclaration((TermFunction.Var) t, t.getOperator(), resolver, result))
+                    return null;
+            } else if (t instanceof TermFunction) {
+                final Term<?> rebuilt = substituteFunction((TermFunction) t, t.getOperator(), resolver);
+                if (rebuilt == null)
+                    return null;
+                result.add(rebuilt);
+            } else {
+                result.add(t);
+            }
+        }
+        if (!result.isEmpty() && result.get(0).getOperator() != null) {
+            result.set(0, result.get(0).shallowClone().setOperator(null));
+        }
+        return result;
+    }
+
+    private static List<Term<?>> substituteFunctionArgs(final List<Term<?>> args, final VarResolver resolver)
+    {
+        final List<Term<?>> result = new ArrayList<>(args.size());
+        for (final Term<?> t : args) {
+            if (t instanceof TermFunction.Var) {
+                if (!appendResolvedVarToFunctionArgs((TermFunction.Var) t, resolver, result))
+                    return null;
+            } else if (t instanceof TermFunction) {
+                final Term<?> rebuilt = substituteFunction((TermFunction) t, t.getOperator(), resolver);
+                if (rebuilt == null)
+                    return null;
+                result.add(rebuilt);
+            } else {
+                result.add(t);
+            }
+        }
+        return result;
+    }
+
+    private static Term<?> substituteFunction(final TermFunction fn, final Term.Operator outerOp, final VarResolver resolver)
+    {
+        if (!containsVar(fn))
+            return fn;
+        final List<Term<?>> newArgs = substituteFunctionArgs(fn, resolver);
+        if (newArgs == null)
+            return null;
+
+        final TermFactory tf = CSSFactory.getTermFactory();
+        final String fname = fn.getFunctionName();
+        final Term<?> rebuilt;
+        if ("calc".equals(fname)) {
+            rebuilt = tf.createCalc(newArgs);
+        } else {
+            final TermFunction created = tf.createFunction(fname, newArgs);
+            if (created == null)
+                return null;
+            final TermColor color = tf.createColor(created);
+            if (color != null) {
+                rebuilt = color;
+            } else {
+                final TermRect rect = tf.createRect(created);
+                rebuilt = (rect != null) ? rect : created;
+            }
+        }
+        if (rebuilt == null)
+            return null;
+        return cloneWithOperator(rebuilt, outerOp);
+    }
+
+    private static boolean appendResolvedVarToDeclaration(
+            final TermFunction.Var varTerm,
+            final Term.Operator outerOp,
+            final VarResolver resolver,
+            final List<Term<?>> out)
+    {
+        if (!varTerm.isValid())
+            return false;
+
+        final List<Term<?>> value = resolver.resolve(varTerm.getProperty());
+        if (value != null) {
+            for (int i = 0; i < value.size(); i++) {
+                final Term<?> vt = value.get(i);
+                out.add(i == 0 ? cloneWithOperator(vt, outerOp) : vt);
+            }
+            return true;
+        }
+
+        final List<Term<?>> fallback = varTerm.getDefaultTerms();
+        if (fallback == null)
+            return false;
+        final List<Term<?>> resolvedFallback = substituteFunctionArgs(fallback, resolver);
+        if (resolvedFallback == null)
+            return false;
+
+        Term.Operator pendingOp = outerOp;
+        for (final Term<?> ft : resolvedFallback) {
+            if (ft instanceof TermOperator) {
+                final char ch = ((TermOperator) ft).getValue();
+                if (ch == ',') {
+                    pendingOp = Term.Operator.COMMA;
+                } else if (ch == '/') {
+                    pendingOp = Term.Operator.SLASH;
+                } else {
+                    out.add(cloneWithOperator(ft, pendingOp));
+                    pendingOp = Term.Operator.SPACE;
+                }
+            } else {
+                out.add(cloneWithOperator(ft, pendingOp));
+                pendingOp = Term.Operator.SPACE;
+            }
+        }
+        return true;
+    }
+
+    private static boolean appendResolvedVarToFunctionArgs(
+            final TermFunction.Var varTerm,
+            final VarResolver resolver,
+            final List<Term<?>> out)
+    {
+        if (!varTerm.isValid())
+            return false;
+
+        final TermFactory tf = CSSFactory.getTermFactory();
+        final String fname = varTerm.getFunctionName();
+        final boolean negated = fname != null && fname.startsWith("-");
+
+        final List<Term<?>> value = resolver.resolve(varTerm.getProperty());
+        if (value != null) {
+            if (negated)
+                out.add(tf.createOperator('-'));
+            for (int i = 0; i < value.size(); i++) {
+                final Term<?> vt = value.get(i);
+                if (i > 0) {
+                    if (vt.getOperator() == Term.Operator.COMMA) {
+                        out.add(tf.createOperator(','));
+                    } else if (vt.getOperator() == Term.Operator.SLASH) {
+                        out.add(tf.createOperator('/'));
+                    }
+                }
+                out.add(cloneWithOperator(vt, null));
+            }
+            return true;
+        }
+
+        final List<Term<?>> fallback = varTerm.getDefaultTerms();
+        if (fallback == null)
+            return false;
+        final List<Term<?>> resolvedFallback = substituteFunctionArgs(fallback, resolver);
+        if (resolvedFallback == null)
+            return false;
+
+        if (negated)
+            out.add(tf.createOperator('-'));
+        out.addAll(resolvedFallback);
+        return true;
+    }
+
+    private static Term<?> cloneWithOperator(final Term<?> term, final Term.Operator op)
+    {
+        if (term.getOperator() == op)
+            return term;
+        return term.shallowClone().setOperator(op);
+    }
+
+    private static Declaration copyWithTerms(final Declaration d, final List<Term<?>> terms)
+    {
+        final Declaration copy;
+        if (d instanceof AssignedDeclaration) {
+            final AssignedDeclaration ad = (AssignedDeclaration) d;
+            copy = new AssignedDeclaration(ad, ad.spec, ad.origin);
+        } else {
+            copy = CSSFactory.getRuleFactory().createDeclaration(d);
+        }
+        copy.replaceAll(terms);
+        return copy;
+    }
     
 	/**
 	 * Classifies the rules in all the style sheets.

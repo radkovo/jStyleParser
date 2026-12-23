@@ -174,6 +174,20 @@ public class CSSParserVisitorImpl implements CSSParserVisitor<Object>, CSSParser
     }
     
     /**
+     * Checks whether a list of terms contains a var() function at any nesting level.
+     */
+    private static boolean containsVar(List<Term<?>> terms)
+    {
+        for (Term<?> t : terms) {
+            if (t instanceof TermFunction.Var)
+                return true;
+            if (t instanceof TermList && containsVar((TermList) t))
+                return true;
+        }
+        return false;
+    }
+    
+    /**
      * get parsed rulelist
      *
      * @return parsed rules
@@ -1226,6 +1240,9 @@ public class CSSParserVisitorImpl implements CSSParserVisitor<Object>, CSSParser
                 // create calc() of the given type: <length>, <frequency>, <angle>, <time>, <number>, or <integer>
                 if (t == null || t.size() == 0)
                     ret = null;
+                else if (containsVar(t))
+                    // the type cannot be determined before var() substitution - keep a generic function
+                    ret = tf.createFunction(fname, t);
                 else
                     ret = tf.createCalc(t);
                 

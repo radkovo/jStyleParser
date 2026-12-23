@@ -245,8 +245,23 @@ public interface TermFunction extends TermList {
     }
 
     public interface Var extends TermFunction {
+        /**
+         * @return the referenced custom property name including the leading {@code --}
+         */
         public String getProperty();
+        /**
+         * @return the fallback value when it consists of exactly one term, {@code null} otherwise
+         * @see #getDefaultTerms()
+         */
         public Term<?> getDefaultTerm();
+        /**
+         * Obtains the complete fallback value (everything after the first comma). The terms use the
+         * function argument representation, i.e. commas and other separators are represented
+         * by {@link TermOperator} terms.
+         * @return an unmodifiable list of the fallback terms, an empty list for an empty fallback
+         * ({@code var(--x,)}) or {@code null} when no fallback is specified
+         */
+        public List<Term<?>> getDefaultTerms();
         public boolean hasEmptyValueFallback();
     }
 	

@@ -68,12 +68,13 @@ public class DeclarationImpl extends AbstractRule<Term<?>> implements Declaratio
 
 
 	/**
-	 * Sets the property name. Automatically converts the name to lowercase because
-	 * the CSS property names should be case-insensitive.
+	 * Sets the property name. Automatically converts non-custom property names to lowercase
+	 * because standard CSS property names are case-insensitive. Custom property names
+	 * (starting with {@code --}) are case-sensitive and preserve their original case.
 	 * @param property the property to set
 	 */
 	public void setProperty(String property) {
-		this.property = property.toLowerCase();
+		this.property = property.startsWith("--") ? property : property.toLowerCase();
 	}
 
 
