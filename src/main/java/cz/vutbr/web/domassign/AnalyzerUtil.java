@@ -880,10 +880,69 @@ public final class AnalyzerUtil {
 		}
 	}
 
-	private static void insertClassified(final Holder holder, final List<HolderSelector> hs, final RuleSet value,
-			final Counter orderCounter, final LayerNode layerNode) {
-		for (final HolderSelector h : hs)
-			holder.insert(h.item, h.key, new OrderedRule(value, orderCounter.getAndIncrement(), layerNode));
+	private static void insertClassified(final Holder holder, final List<HolderSelector> hs, final OrderedRule orule) {
+		for (final HolderSelector h : hs) {
+			holder.insert(h.item, h.key, orule);
+		}
+	}
+
+	private static void classifyRuleSet(final RuleSet ruleset, final Holder rules,
+			final Counter orderCounter, final LayerNode currentLayer) {
+		final CombinedSelector[] selectors = ruleset.getSelectors();
+		if (selectors == null || selectors.length == 0) {
+			return;
+		}
+
+		final OrderedRule orule = new OrderedRule(ruleset, orderCounter.getAndIncrement(), currentLayer);
+		if (selectors.length == 1) {
+			insertClassified(rules, classifySelector(selectors[0]), orule);
+			return;
+		}
+
+		boolean addedToOther = false;
+		Set<String> seenElements = null;
+		Set<String> seenIds = null;
+		Set<String> seenClasses = null;
+
+		for (final CombinedSelector s : selectors) {
+			for (final HolderSelector h : classifySelector(s)) {
+				switch (h.item) {
+				case OTHER:
+					if (!addedToOther) {
+						rules.insert(HolderItem.OTHER, null, orule);
+						addedToOther = true;
+					}
+					break;
+				case ELEMENT:
+					if (seenElements == null) {
+						seenElements = new HashSet<String>();
+					}
+					if (seenElements.add(h.key)) {
+						rules.insert(HolderItem.ELEMENT, h.key, orule);
+					}
+					break;
+				case ID:
+					if (seenIds == null) {
+						seenIds = new HashSet<String>();
+					}
+					if (seenIds.add(h.key)) {
+						rules.insert(HolderItem.ID, h.key, orule);
+					}
+					break;
+				case CLASS:
+					if (seenClasses == null) {
+						seenClasses = new HashSet<String>();
+					}
+					if (seenClasses.add(h.key)) {
+						rules.insert(HolderItem.CLASS, h.key, orule);
+					}
+					break;
+				default:
+					rules.insert(h.item, h.key, orule);
+					break;
+				}
+			}
+		}
 	}
 
 	/**
@@ -895,10 +954,7 @@ public final class AnalyzerUtil {
 		for (final Rule<?> rule : ruleList) {
 			// this rule conforms to all media
 			if (rule instanceof RuleSet) {
-				final RuleSet ruleset = (RuleSet) rule;
-				for (final CombinedSelector s : ruleset.getSelectors()) {
-					insertClassified(rules, classifySelector(s), ruleset, orderCounter, currentLayer);
-				}
+				classifyRuleSet((RuleSet) rule, rules, orderCounter, currentLayer);
 			}
 			// this rule conforms to different media
 			else if (rule instanceof RuleMedia) {
