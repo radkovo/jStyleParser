@@ -38,28 +38,21 @@ public class ElementMatcherSimpleCI implements ElementMatcher
     public Collection<String> elementClasses(final Element e) 
     {
         final String classNames = e.getAttribute(CLASS_ATTR);
-        if (!classNames.isEmpty())
-        {
-            Collection<String> list = new ArrayList<String>();
-            for (String cname : classNames.toLowerCase().split(CLASS_DELIM)) 
-            {
-                cname = cname.trim();
-                if(cname.length() > 0)
-                    list.add(cname);
-            }
-            return list;
-        }
-        else
-            return Collections.emptyList();
+        return classNames.isEmpty()
+                ? Collections.emptyList()
+                : ElementMatcherSafeCS.splitClasses(classNames.toLowerCase());
     }
     
     public boolean matchesClass(final Element e, final String className)
     {
+        if (className == null || className.isEmpty())
+            return false;
+
         final String classNames = e.getAttribute(CLASS_ATTR).toLowerCase();
         if (!classNames.isEmpty())
         {
             final String search = className.toLowerCase();
-            final int len = className.length();
+            final int len = search.length();
             int lastIndex = 0;
             
             while ((lastIndex = classNames.indexOf(search, lastIndex)) != -1) {

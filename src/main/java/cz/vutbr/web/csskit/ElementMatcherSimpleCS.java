@@ -38,23 +38,16 @@ public class ElementMatcherSimpleCS implements ElementMatcher
     public Collection<String> elementClasses(final Element e) 
     {
         final String classNames = e.getAttribute(CLASS_ATTR);
-        if (!classNames.isEmpty())
-        {
-            Collection<String> list = new ArrayList<String>();
-            for (String cname : classNames.split(CLASS_DELIM)) 
-            {
-                cname = cname.trim();
-                if(cname.length() > 0)
-                    list.add(cname);
-            }
-            return list;
-        }
-        else
-            return Collections.emptyList();
+        return classNames.isEmpty()
+                ? Collections.emptyList()
+                : ElementMatcherSafeCS.splitClasses(classNames);
     }
     
     public boolean matchesClass(final Element e, final String className)
     {
+        if (className == null || className.isEmpty())
+            return false;
+
         final String classNames = e.getAttribute(CLASS_ATTR);
         if (!classNames.isEmpty())
         {
