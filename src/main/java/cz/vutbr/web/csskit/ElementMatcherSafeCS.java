@@ -36,20 +36,38 @@ public class ElementMatcherSafeCS implements ElementMatcher
         return (ret == null) ? "" : ret;
     }
     
+    static Collection<String> splitClasses(final String classNames)
+    {
+        if (classNames == null || classNames.isEmpty())
+            return Collections.emptyList();
+
+        final int len = classNames.length();
+        Collection<String> list = null;
+        int i = 0;
+        while (i < len) {
+            while (i < len && Character.isWhitespace(classNames.charAt(i))) {
+                i++;
+            }
+            if (i >= len) {
+                break;
+            }
+            final int start = i;
+            while (i < len && !Character.isWhitespace(classNames.charAt(i))) {
+                i++;
+            }
+            if (list == null) {
+                list = new ArrayList<String>();
+            }
+            list.add(classNames.substring(start, i));
+        }
+        return (list != null) ? list : Collections.emptyList();
+    }
+
     public Collection<String> elementClasses(Element e) 
     {
         if (e.hasAttribute(CLASS_ATTR))
         {
-            String classNames = getAttribute(e, CLASS_ATTR);
-            
-            Collection<String> list = new ArrayList<String>();
-            for (String cname : classNames.split(CLASS_DELIM)) 
-            {
-                cname = cname.trim();
-                if(cname.length() > 0)
-                    list.add(cname);
-            }
-            return list;
+            return splitClasses(getAttribute(e, CLASS_ATTR));
         }
         else
             return Collections.emptyList();
@@ -57,9 +75,12 @@ public class ElementMatcherSafeCS implements ElementMatcher
     
     public boolean matchesClass(Element e, String className)
     {
+        if (className == null || className.isEmpty())
+            return false;
+
         if (e.hasAttribute(CLASS_ATTR))
         {
-            final String classNames = e.getAttribute(CLASS_ATTR);
+            final String classNames = getAttribute(e, CLASS_ATTR);
             final int len = className.length();
             int lastIndex = 0;
             

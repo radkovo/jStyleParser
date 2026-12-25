@@ -40,16 +40,10 @@ public class ElementMatcherSafeCI implements ElementMatcher
     {
         if (e.hasAttribute(CLASS_ATTR))
         {
-            String classNames = getAttribute(e, CLASS_ATTR);
-            
-            Collection<String> list = new ArrayList<String>();
-            for (String cname : classNames.toLowerCase().split(CLASS_DELIM)) 
-            {
-                cname = cname.trim();
-                if(cname.length() > 0)
-                    list.add(cname);
-            }
-            return list;
+            final String classNames = getAttribute(e, CLASS_ATTR);
+            return classNames.isEmpty()
+                    ? Collections.emptyList()
+                    : ElementMatcherSafeCS.splitClasses(classNames.toLowerCase());
         }
         else
             return Collections.emptyList();
@@ -57,11 +51,14 @@ public class ElementMatcherSafeCI implements ElementMatcher
     
     public boolean matchesClass(Element e, String className)
     {
+        if (className == null || className.isEmpty())
+            return false;
+
         if (e.hasAttribute(CLASS_ATTR))
         {
             String classNames = getAttribute(e, CLASS_ATTR).toLowerCase();
             String search = className.toLowerCase();
-            int len = className.length();
+            final int len = search.length();
             int lastIndex = 0;
             
             while ((lastIndex = classNames.indexOf(search, lastIndex)) != -1) {
