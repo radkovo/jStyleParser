@@ -36,7 +36,7 @@ import cz.vutbr.web.domassign.Analyzer.OrderedRule;
 import test.DOMSource;
 
 /**
- * Reproducible benchmark for item 1.1 of jstyleparser-plan.md:
+ * Reproducible benchmark for OrderedRule reuse and bucket deduplication:
  * duplicate OrderedRule creation and duplicate bucket insertions per RuleSet.
  *
  * <p>Named *Benchmark (not *Test) so default {@code mvn test} runs skip it.
@@ -63,7 +63,7 @@ public class OrderedRuleBenchmark {
 
         final List<BenchmarkResult> results = new ArrayList<>();
 
-        System.out.println("=== OrderedRuleBenchmark (Item 1.1 Baseline) ===");
+        System.out.println("=== OrderedRuleBenchmark ===");
         System.out.printf(Locale.ROOT, "Java %s (%s)%n",
                 System.getProperty("java.version"), System.getProperty("java.vm.name"));
         System.out.println();

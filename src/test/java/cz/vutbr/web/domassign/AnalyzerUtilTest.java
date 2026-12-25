@@ -1,14 +1,18 @@
 package cz.vutbr.web.domassign;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
@@ -26,6 +30,8 @@ import cz.vutbr.web.css.MatchCondition;
 import cz.vutbr.web.css.MediaSpec;
 import cz.vutbr.web.css.NodeData;
 import cz.vutbr.web.css.RuleSet;
+import cz.vutbr.web.css.Selector;
+import cz.vutbr.web.css.Selector.PseudoElementType;
 import cz.vutbr.web.css.StyleSheet;
 import cz.vutbr.web.css.TermColor;
 import cz.vutbr.web.css.TermFactory;
@@ -224,5 +230,121 @@ public class AnalyzerUtilTest {
         // Unlayered rule applies
         assertEquals("italic", utilData.getProperty("font-style").toString().toLowerCase());
         assertEquals("italic", anaData.getProperty("font-style").toString().toLowerCase());
+    }
+
+    @Test
+    public void testPseudoElementEarlyFilterInComputeDeclarations() throws IOException, CSSException, SAXException {
+        final String css = ".normal-only .child { color: red; }\n"
+                + ".before-only .child::before { content: \"B\"; color: blue; }\n"
+                + ".after-only .child::after { content: \"A\"; color: green; }\n"
+                + ".parent .child { font-weight: bold; }\n"
+                + ".parent .child::before { font-style: italic; }\n"
+                + ".parent .child::after { text-decoration: underline; }\n";
+
+        final StyleSheet sheet = CSSFactory.parseString(css, null);
+        final List<StyleSheet> sheets = Collections.singletonList(sheet);
+        final Holder holder = AnalyzerUtil.getClassifiedRules(sheets, SCREEN);
+
+        final Document doc = parseHtml(
+                "<!DOCTYPE html><html><body>"
+                        + "<div class=\"parent normal-only before-only after-only\">"
+                        + "<span id=\"child\" class=\"child\">hi</span>"
+                        + "</div></body></html>");
+        final Element child = new ElementMap(doc).getElementById("child");
+        assertNotNull(child);
+
+        final OrderedRule[] applicable = AnalyzerUtil.getApplicableRules(child, holder, null);
+        final MatchCondition matchCond = CSSFactory.getDefaultMatchCondition();
+        final RecordingElementMatcher matcher = new RecordingElementMatcher(CSSFactory.getElementMatcher());
+
+        // 1. pseudo == null: skips ::before and ::after selectors before matchSelector()
+        matcher.reset();
+        final NodeData normalData = AnalyzerUtil.getElementStyle(child, null, matcher, matchCond, applicable);
+        assertEquals(tf.createColor(255, 0, 0), normalData.getValue(TermColor.class, "color"));
+        assertEquals("bold", normalData.getProperty("font-weight").toString().toLowerCase());
+        assertNull(normalData.getProperty("content"));
+        assertNull(normalData.getProperty("font-style"));
+        assertNull(normalData.getProperty("text-decoration"));
+        assertTrue(matcher.recordedClasses.contains("normal-only"));
+        assertFalse(matcher.recordedClasses.contains("before-only"));
+        assertFalse(matcher.recordedClasses.contains("after-only"));
+
+        // 2. pseudo == BEFORE: skips normal and ::after selectors before matchSelector()
+        matcher.reset();
+        final NodeData beforeData = AnalyzerUtil.getElementStyle(child, PseudoElementType.BEFORE, matcher, matchCond, applicable);
+        assertEquals(tf.createColor(0, 0, 255), beforeData.getValue(TermColor.class, "color"));
+        assertEquals("italic", beforeData.getProperty("font-style").toString().toLowerCase());
+        assertNotNull(beforeData.getProperty("content"));
+        assertNull(beforeData.getProperty("font-weight"));
+        assertNull(beforeData.getProperty("text-decoration"));
+        assertTrue(matcher.recordedClasses.contains("before-only"));
+        assertFalse(matcher.recordedClasses.contains("normal-only"));
+        assertFalse(matcher.recordedClasses.contains("after-only"));
+
+        // 3. pseudo == AFTER: skips normal and ::before selectors before matchSelector()
+        matcher.reset();
+        final NodeData afterData = AnalyzerUtil.getElementStyle(child, PseudoElementType.AFTER, matcher, matchCond, applicable);
+        assertEquals(tf.createColor(0, 128, 0), afterData.getValue(TermColor.class, "color"));
+        assertEquals("underline", afterData.getProperty("text-decoration").toString().toLowerCase());
+        assertNotNull(afterData.getProperty("content"));
+        assertNull(afterData.getProperty("font-weight"));
+        assertNull(afterData.getProperty("font-style"));
+        assertTrue(matcher.recordedClasses.contains("after-only"));
+        assertFalse(matcher.recordedClasses.contains("normal-only"));
+        assertFalse(matcher.recordedClasses.contains("before-only"));
+    }
+
+    private static final class RecordingElementMatcher implements ElementMatcher {
+        private final ElementMatcher delegate;
+        final Set<String> recordedClasses = new HashSet<>();
+
+        RecordingElementMatcher(final ElementMatcher delegate) {
+            this.delegate = delegate;
+        }
+
+        void reset() {
+            recordedClasses.clear();
+        }
+
+        @Override
+        public String getAttribute(Element e, String name) {
+            return delegate.getAttribute(e, name);
+        }
+
+        @Override
+        public Collection<String> elementClasses(Element e) {
+            return delegate.elementClasses(e);
+        }
+
+        @Override
+        public boolean matchesClass(Element e, String className) {
+            recordedClasses.add(className);
+            return delegate.matchesClass(e, className);
+        }
+
+        @Override
+        public String elementID(Element e) {
+            return delegate.elementID(e);
+        }
+
+        @Override
+        public boolean matchesID(Element e, String id) {
+            return delegate.matchesID(e, id);
+        }
+
+        @Override
+        public String elementName(Element e) {
+            return delegate.elementName(e);
+        }
+
+        @Override
+        public boolean matchesName(Element e, String name) {
+            return delegate.matchesName(e, name);
+        }
+
+        @Override
+        public boolean matchesAttribute(Element e, String name, String value, Selector.Operator o) {
+            return delegate.matchesAttribute(e, name, value, o);
+        }
     }
 }

@@ -564,23 +564,27 @@ public final class AnalyzerUtil {
             
             // for all selectors inside
             for (final CombinedSelector s : rule.getSelectors()) {
-                
+                if (s.isEmpty()) {
+                    continue;
+                }
+
+                final PseudoElementType ptype = s.getPseudoElementType();
+                if (ptype != pseudo) {
+                    continue;
+                }
+
                 if (!AnalyzerUtil.matchSelector(s, e, matcher, matchCond)) {
                     log.trace("CombinedSelector \"{}\" NOT matched!", s);
                     continue;
                 }
 
                 log.trace("CombinedSelector \"{}\" matched", s);
-                
-                final PseudoElementType ptype = s.getPseudoElementType();
-                if (ptype == pseudo)
-                {
-                    // add to the resulting list
-                    final CombinedSelector.Specificity spec = s.computeSpecificity();
-                    final int layerOrder = orule.getLayerOrder();
-                    for (final Declaration d : rule)
-                        eldecl.add(new AssignedDeclaration(d, spec, origin, layerOrder));
-                }
+
+                // add to the resulting list
+                final CombinedSelector.Specificity spec = s.computeSpecificity();
+                final int layerOrder = orule.getLayerOrder();
+                for (final Declaration d : rule)
+                    eldecl.add(new AssignedDeclaration(d, spec, origin, layerOrder));
             }
         }
 
