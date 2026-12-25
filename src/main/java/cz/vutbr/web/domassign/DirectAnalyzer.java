@@ -62,7 +62,7 @@ public class DirectAnalyzer extends Analyzer
     {
         final Holder rules = AnalyzerUtil.getClassifiedRules(sheets, media);
         final CustomProperties parentVars = computeInheritedCustomProperties(el, pseudo, rules);
-        final OrderedRule[] applicableRules = AnalyzerUtil.getApplicableRules(el, rules, null);
+        final OrderedRule[] applicableRules = AnalyzerUtil.getApplicableRules(el, rules, null, getElementMatcher());
         return AnalyzerUtil.getElementStyle(el, pseudo, getElementMatcher(), getMatchCondition(), applicableRules, parentVars);
     }
 
@@ -77,7 +77,7 @@ public class DirectAnalyzer extends Analyzer
      */
     public NodeData getElementStyle(Element el, PseudoElementType pseudo, MediaSpec media, CustomProperties parentVars)
     {
-        final OrderedRule[] applicableRules = AnalyzerUtil.getApplicableRules(sheets, el, media);
+        final OrderedRule[] applicableRules = AnalyzerUtil.getApplicableRules(sheets, el, media, getElementMatcher());
         return AnalyzerUtil.getElementStyle(el, pseudo, getElementMatcher(), getMatchCondition(), applicableRules, parentVars);
     }
 
@@ -118,7 +118,7 @@ public class DirectAnalyzer extends Analyzer
         CustomProperties vars = CustomProperties.EMPTY;
         for (int i = ancestors.size() - 1; i >= 0; i--) {
             final Element anc = ancestors.get(i);
-            final OrderedRule[] ancRules = AnalyzerUtil.getApplicableRules(anc, rules, null);
+            final OrderedRule[] ancRules = AnalyzerUtil.getApplicableRules(anc, rules, null, getElementMatcher());
             final List<Declaration> ancDecls = AnalyzerUtil.computeDeclarations(anc, null, ancRules, getElementMatcher(), getMatchCondition());
             vars = AnalyzerUtil.computeCustomProperties(ancDecls, vars);
         }

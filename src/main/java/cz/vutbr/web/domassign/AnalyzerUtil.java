@@ -65,8 +65,21 @@ public final class AnalyzerUtil {
      * @return
      */
     public static OrderedRule[] getApplicableRules(final List<StyleSheet> sheets, final Element element, final MediaSpec mediaspec) {
+	    return getApplicableRules(sheets, element, mediaspec, CSSFactory.getElementMatcher());
+    }
+
+    /**
+     * Returns all applicable rules for an element using the specified {@link ElementMatcher}.
+     *
+     * @param sheets list of style sheets
+     * @param element the DOM element
+     * @param mediaspec the media specification
+     * @param matcher the element matcher (falls back to {@link CSSFactory#getElementMatcher()} if {@code null})
+     * @return applicable rules sorted in source order
+     */
+    public static OrderedRule[] getApplicableRules(final List<StyleSheet> sheets, final Element element, final MediaSpec mediaspec, final ElementMatcher matcher) {
 	    final Holder rules = getClassifiedRules(sheets, mediaspec);
-	    return getApplicableRules(element, rules, null);
+	    return getApplicableRules(element, rules, null, matcher);
     }
 
     public static Holder getClassifiedRules(final List<StyleSheet> sheets, final MediaSpec mediaspec) {
@@ -102,12 +115,28 @@ public final class AnalyzerUtil {
 
 	public static OrderedRule[] getApplicableRules(final Element e, final Holder holder, final RuleSet[] elementRuleSets)
 	{
+        return getApplicableRules(e, holder, elementRuleSets, CSSFactory.getElementMatcher());
+	}
+
+    /**
+     * Returns all applicable rules for an element using the specified {@link ElementMatcher}.
+     *
+     * @param e the DOM element
+     * @param holder classified rules holder
+     * @param elementRuleSets optional element-level rule sets (may be {@code null})
+     * @param matcher the element matcher (falls back to {@link CSSFactory#getElementMatcher()} if {@code null})
+     * @return applicable rules sorted in source order, with {@code elementRuleSets} appended
+     */
+	public static OrderedRule[] getApplicableRules(final Element e, final Holder holder, final RuleSet[] elementRuleSets, final ElementMatcher matcher)
+	{
+        final ElementMatcher effectiveMatcher = (matcher != null) ? matcher : CSSFactory.getElementMatcher();
+
         // create set of possible candidates applicable to given element
         // set is automatically filtered to not contain duplicates
         final Set<OrderedRule> candidates = new HashSet<OrderedRule>();
 
         // match element classes
-        for (final String cname : CSSFactory.getElementMatcher().elementClasses(e)) {
+        for (final String cname : effectiveMatcher.elementClasses(e)) {
             // holder contains rule with given class
             final List<OrderedRule> classRules = holder.get(HolderItem.CLASS, cname.toLowerCase());
             if (classRules != null)
@@ -116,7 +145,7 @@ public final class AnalyzerUtil {
         // log.trace("After CLASSes {} total candidates.", candidates.size());
 
         // match IDs
-        final String id = CSSFactory.getElementMatcher().elementID(e);
+        final String id = effectiveMatcher.elementID(e);
         if (id != null && id.length() != 0) {
             final List<OrderedRule> idRules = holder.get(HolderItem.ID, id.toLowerCase());
             if (idRules != null)
@@ -125,7 +154,7 @@ public final class AnalyzerUtil {
         // log.trace("After IDs {} total candidates.", candidates.size());
         
         // match elements
-        final String name = CSSFactory.getElementMatcher().elementName(e);
+        final String name = effectiveMatcher.elementName(e);
         if (name != null) {
             final List<OrderedRule> nameRules = holder.get(HolderItem.ELEMENT, name.toLowerCase());
             if (nameRules != null)

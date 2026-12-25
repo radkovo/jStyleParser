@@ -24,6 +24,7 @@ import org.xml.sax.SAXException;
 
 import cz.vutbr.web.css.CSSException;
 import cz.vutbr.web.css.CSSFactory;
+import cz.vutbr.web.css.CustomProperties;
 import cz.vutbr.web.css.Declaration;
 import cz.vutbr.web.css.ElementMatcher;
 import cz.vutbr.web.css.MatchCondition;
@@ -386,9 +387,120 @@ public class AnalyzerUtilTest {
         assertFalse(matcher.recordedClasses.contains("before-only"));
     }
 
+    @Test
+    public void testGetApplicableRulesUsesProvidedElementMatcher() throws IOException, CSSException, SAXException {
+        final String css = "#target { color: #111111; }\n"
+                + ".cls { background-color: #222222; }\n"
+                + "span { font-weight: bold; }\n"
+                + "* { font-style: italic; }\n";
+
+        final StyleSheet sheet = CSSFactory.parseString(css, null);
+        final List<StyleSheet> sheets = Collections.singletonList(sheet);
+        final Holder holder = AnalyzerUtil.getClassifiedRules(sheets, SCREEN);
+
+        final Document doc = parseHtml(
+                "<!DOCTYPE html><html><body>"
+                        + "<div class=\"parent\"><span id=\"target\" class=\"cls\">hi</span></div>"
+                        + "</body></html>");
+        final Element target = new ElementMap(doc).getElementById("target");
+        assertNotNull(target);
+
+        final ElementMatcher prevMatcher = CSSFactory.getElementMatcher();
+        final RecordingElementMatcher globalMatcher = new RecordingElementMatcher(prevMatcher);
+        final RecordingElementMatcher customMatcher = new RecordingElementMatcher(prevMatcher);
+        try {
+            CSSFactory.registerElementMatcher(globalMatcher);
+
+            // 1. 4-arg getApplicableRules(Element, Holder, RuleSet[], ElementMatcher)
+            globalMatcher.reset();
+            customMatcher.reset();
+            final OrderedRule[] rules1 = AnalyzerUtil.getApplicableRules(target, holder, null, customMatcher);
+            assertEquals(4, rules1.length);
+            assertEquals(1, customMatcher.elementClassesCalls);
+            assertEquals(1, customMatcher.elementIDCalls);
+            assertEquals(1, customMatcher.elementNameCalls);
+            assertEquals(0, globalMatcher.elementClassesCalls);
+            assertEquals(0, globalMatcher.elementIDCalls);
+            assertEquals(0, globalMatcher.elementNameCalls);
+
+            // 2. 4-arg getApplicableRules(List<StyleSheet>, Element, MediaSpec, ElementMatcher)
+            globalMatcher.reset();
+            customMatcher.reset();
+            final OrderedRule[] rules2 = AnalyzerUtil.getApplicableRules(sheets, target, SCREEN, customMatcher);
+            assertEquals(4, rules2.length);
+            assertEquals(1, customMatcher.elementClassesCalls);
+            assertEquals(1, customMatcher.elementIDCalls);
+            assertEquals(1, customMatcher.elementNameCalls);
+            assertEquals(0, globalMatcher.elementClassesCalls);
+            assertEquals(0, globalMatcher.elementIDCalls);
+            assertEquals(0, globalMatcher.elementNameCalls);
+
+            // 3. 4-arg getApplicableRules(..., null) falls back to CSSFactory.getElementMatcher()
+            globalMatcher.reset();
+            customMatcher.reset();
+            final OrderedRule[] rules3 = AnalyzerUtil.getApplicableRules(target, holder, null, null);
+            assertEquals(4, rules3.length);
+            assertEquals(1, globalMatcher.elementClassesCalls);
+            assertEquals(1, globalMatcher.elementIDCalls);
+            assertEquals(1, globalMatcher.elementNameCalls);
+            assertEquals(0, customMatcher.elementClassesCalls);
+            assertEquals(0, customMatcher.elementIDCalls);
+            assertEquals(0, customMatcher.elementNameCalls);
+
+            // 4. 3-arg getApplicableRules(Element, Holder, RuleSet[]) delegates to CSSFactory.getElementMatcher()
+            globalMatcher.reset();
+            customMatcher.reset();
+            final OrderedRule[] rules4 = AnalyzerUtil.getApplicableRules(target, holder, null);
+            assertEquals(4, rules4.length);
+            assertEquals(1, globalMatcher.elementClassesCalls);
+            assertEquals(1, globalMatcher.elementIDCalls);
+            assertEquals(1, globalMatcher.elementNameCalls);
+            assertEquals(0, customMatcher.elementClassesCalls);
+            assertEquals(0, customMatcher.elementIDCalls);
+            assertEquals(0, customMatcher.elementNameCalls);
+
+            // 5. DirectAnalyzer uses its registered ElementMatcher for getApplicableRules()
+            final DirectAnalyzer direct = new DirectAnalyzer(sheets);
+            direct.registerElementMatcher(customMatcher);
+
+            globalMatcher.reset();
+            customMatcher.reset();
+            final NodeData d1 = direct.getElementStyle(target, null, SCREEN);
+            assertEquals(tf.createColor(0x11, 0x11, 0x11), d1.getValue(TermColor.class, "color"));
+            assertEquals(tf.createColor(0x22, 0x22, 0x22), d1.getValue(TermColor.class, "background-color"));
+            assertEquals("bold", d1.getProperty("font-weight").toString().toLowerCase());
+            assertEquals("italic", d1.getProperty("font-style").toString().toLowerCase());
+            assertTrue(customMatcher.elementClassesCalls > 0);
+            assertTrue(customMatcher.elementIDCalls > 0);
+            assertTrue(customMatcher.elementNameCalls > 0);
+            assertEquals(0, globalMatcher.elementClassesCalls);
+            assertEquals(0, globalMatcher.elementIDCalls);
+            assertEquals(0, globalMatcher.elementNameCalls);
+
+            globalMatcher.reset();
+            customMatcher.reset();
+            final NodeData d2 = direct.getElementStyle(target, null, SCREEN, CustomProperties.EMPTY);
+            assertEquals(tf.createColor(0x11, 0x11, 0x11), d2.getValue(TermColor.class, "color"));
+            assertEquals(tf.createColor(0x22, 0x22, 0x22), d2.getValue(TermColor.class, "background-color"));
+            assertEquals("bold", d2.getProperty("font-weight").toString().toLowerCase());
+            assertEquals("italic", d2.getProperty("font-style").toString().toLowerCase());
+            assertEquals(1, customMatcher.elementClassesCalls);
+            assertEquals(1, customMatcher.elementIDCalls);
+            assertEquals(1, customMatcher.elementNameCalls);
+            assertEquals(0, globalMatcher.elementClassesCalls);
+            assertEquals(0, globalMatcher.elementIDCalls);
+            assertEquals(0, globalMatcher.elementNameCalls);
+        } finally {
+            CSSFactory.registerElementMatcher(prevMatcher);
+        }
+    }
+
     private static final class RecordingElementMatcher implements ElementMatcher {
         private final ElementMatcher delegate;
         final Set<String> recordedClasses = new HashSet<>();
+        int elementClassesCalls;
+        int elementIDCalls;
+        int elementNameCalls;
 
         RecordingElementMatcher(final ElementMatcher delegate) {
             this.delegate = delegate;
@@ -396,6 +508,9 @@ public class AnalyzerUtilTest {
 
         void reset() {
             recordedClasses.clear();
+            elementClassesCalls = 0;
+            elementIDCalls = 0;
+            elementNameCalls = 0;
         }
 
         @Override
@@ -405,6 +520,7 @@ public class AnalyzerUtilTest {
 
         @Override
         public Collection<String> elementClasses(Element e) {
+            elementClassesCalls++;
             return delegate.elementClasses(e);
         }
 
@@ -416,6 +532,7 @@ public class AnalyzerUtilTest {
 
         @Override
         public String elementID(Element e) {
+            elementIDCalls++;
             return delegate.elementID(e);
         }
 
@@ -426,6 +543,7 @@ public class AnalyzerUtilTest {
 
         @Override
         public String elementName(Element e) {
+            elementNameCalls++;
             return delegate.elementName(e);
         }
 
