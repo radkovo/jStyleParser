@@ -36,6 +36,9 @@ import cz.vutbr.web.css.StyleSheet;
 import cz.vutbr.web.css.TermColor;
 import cz.vutbr.web.css.TermFactory;
 import cz.vutbr.web.css.TermLength;
+import cz.vutbr.web.csskit.ElementMatcherSafeCI;
+import cz.vutbr.web.csskit.ElementMatcherSafeCS;
+import cz.vutbr.web.csskit.ElementMatcherSafeStd;
 import cz.vutbr.web.domassign.Analyzer.Holder;
 import cz.vutbr.web.domassign.Analyzer.HolderItem;
 import cz.vutbr.web.domassign.Analyzer.OrderedRule;
@@ -144,8 +147,8 @@ public class AnalyzerUtilTest {
 
     @Test
     public void testSharedBucketAndMultiBucketDeduplication() throws IOException, CSSException, SAXException {
-        final String css = "div.a, div.b, div.c, div.d { color: #123456; }\n"
-                + "div.shared#hero { margin-top: 5px; }\n";
+        final String css = "div.a, div.b, div.c, div.d, .x div, .y div { color: #123456; }\n"
+                + "div.shared#hero, .x div, .y .shared { margin-top: 5px; }\n";
 
         final StyleSheet sheet = CSSFactory.parseString(css, null);
         final List<StyleSheet> sheets = Collections.singletonList(sheet);
@@ -181,6 +184,95 @@ public class AnalyzerUtilTest {
         final NodeData data = AnalyzerUtil.getElementStyle(heroDiv, null, matcher, matchCond, applicable);
         assertEquals(tf.createColor(0x12, 0x34, 0x56), data.getValue(TermColor.class, "color"));
         assertEquals(tf.createLength(5f, TermLength.Unit.px), data.getValue(TermLength.class, "margin-top"));
+    }
+
+    @Test
+    public void testSingleMostSelectiveBucketClassification() throws IOException, CSSException, SAXException {
+        final String css = "div.foo#bar { color: #111111; }\n"
+                + "*.helper { color: #222222; }\n"
+                + "div.rare { color: #333333; }\n"
+                + "*#special { color: #444444; }\n"
+                + "*.wrap * { font-style: italic; }\n"
+                + ".multi-a.multi-b { font-weight: bold; }\n";
+
+        final StyleSheet sheet = CSSFactory.parseString(css, null);
+        final List<StyleSheet> sheets = Collections.singletonList(sheet);
+        final Holder holder = AnalyzerUtil.getClassifiedRules(sheets, SCREEN);
+
+        assertNull("Neither div.foo#bar nor div.rare should be indexed under ELEMENT 'div'",
+                holder.get(HolderItem.ELEMENT, "div"));
+        assertNull("div.foo#bar should be indexed only under ID 'bar', not CLASS 'foo'",
+                holder.get(HolderItem.CLASS, "foo"));
+        assertNull(".multi-a.multi-b should be indexed only under CLASS 'multi-b'",
+                holder.get(HolderItem.CLASS, "multi-a"));
+
+        assertEquals(1, holder.get(HolderItem.ID, "bar").size());
+        assertEquals(1, holder.get(HolderItem.ID, "special").size());
+        assertEquals(1, holder.get(HolderItem.CLASS, "helper").size());
+        assertEquals(1, holder.get(HolderItem.CLASS, "rare").size());
+        assertEquals(1, holder.get(HolderItem.CLASS, "multi-b").size());
+        assertEquals("Only '*.wrap *' should be indexed in OTHER", 1, holder.get(HolderItem.OTHER, null).size());
+
+        final Document doc = parseHtml(
+                "<!DOCTYPE html><html><body>"
+                        + "<div class=\"wrap\">"
+                        + "<div id=\"bar\">bar</div>"
+                        + "<div id=\"rare-el\">rare</div>"
+                        + "<span id=\"helper-el\" class=\"helper\">helper</span>"
+                        + "<p id=\"special\">special</p>"
+                        + "<em id=\"multi-el\" class=\"multi-a multi-b\">multi</em>"
+                        + "<div id=\"mixed-id\" class=\"Rare\">mixed</div>"
+                        + "</div></body></html>");
+        final ElementMap elements = new ElementMap(doc);
+        final Element bar = elements.getElementById("bar");
+        final Element rareEl = elements.getElementById("rare-el");
+        final Element helperEl = elements.getElementById("helper-el");
+        final Element special = elements.getElementById("special");
+        final Element multiEl = elements.getElementById("multi-el");
+        final Element mixedId = elements.getElementById("mixed-id");
+
+        // Exercise tab-separated classes via DOM API
+        bar.setAttribute("class", "alpha\tfoo");
+        rareEl.setAttribute("class", "foo\trare");
+
+        final ElementMatcher[] matchers = {
+            new ElementMatcherSafeCS(),
+            new ElementMatcherSafeStd(),
+            new ElementMatcherSafeCI()
+        };
+        final ElementMatcher prevMatcher = CSSFactory.getElementMatcher();
+        try {
+            for (final ElementMatcher m : matchers) {
+                CSSFactory.registerElementMatcher(m);
+                final Analyzer analyzer = new Analyzer(sheets);
+                analyzer.registerElementMatcher(m);
+                final StyleMap map = analyzer.evaluateDOM(doc, SCREEN, false);
+                final String name = m.getClass().getSimpleName();
+
+                assertEquals(name + " div.foo#bar", tf.createColor(0x11, 0x11, 0x11),
+                        map.get(bar).getValue(TermColor.class, "color"));
+                assertEquals(name + " div.rare (tab-separated)", tf.createColor(0x33, 0x33, 0x33),
+                        map.get(rareEl).getValue(TermColor.class, "color"));
+                assertEquals(name + " *.helper", tf.createColor(0x22, 0x22, 0x22),
+                        map.get(helperEl).getValue(TermColor.class, "color"));
+                assertEquals(name + " *#special", tf.createColor(0x44, 0x44, 0x44),
+                        map.get(special).getValue(TermColor.class, "color"));
+                assertEquals(name + " .multi-a.multi-b", "bold",
+                        map.get(multiEl).getProperty("font-weight").toString().toLowerCase());
+                assertEquals(name + " *.wrap *", "italic",
+                        map.get(bar).getProperty("font-style").toString().toLowerCase());
+
+                if (m instanceof ElementMatcherSafeCI) {
+                    assertEquals(name + " case-insensitive .Rare", tf.createColor(0x33, 0x33, 0x33),
+                            map.get(mixedId).getValue(TermColor.class, "color"));
+                } else {
+                    assertNull(name + " case-sensitive .Rare",
+                            map.get(mixedId).getValue(TermColor.class, "color"));
+                }
+            }
+        } finally {
+            CSSFactory.registerElementMatcher(prevMatcher);
+        }
     }
 
     @Test

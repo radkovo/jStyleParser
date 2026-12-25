@@ -778,54 +778,47 @@ public final class AnalyzerUtil {
         return retval;
     }
     
-	/**
-	 * Classify CSS rule according its selector for to be of specified item(s)
-	 * 
-	 * @param selector
-	 *            CombinedSelector of rules
-	 * @return List of HolderSelectors to which selectors conforms
-	 */
-	private static List<HolderSelector> classifySelector(final CombinedSelector selector) {
+	private static final HolderSelector OTHER_SELECTOR = new HolderSelector(HolderItem.OTHER, null);
 
-		final List<HolderSelector> hs = new ArrayList<HolderSelector>();
+	/**
+	 * Classifies a combined selector into its single most-selective holder bucket:
+	 * ID &gt; CLASS &gt; non-wildcard ELEMENT &gt; OTHER.
+	 *
+	 * @param selector
+	 *            CombinedSelector of a rule
+	 * @return HolderSelector for the single most-selective bucket, or {@code null} if empty
+	 */
+	private static HolderSelector classifySelector(final CombinedSelector selector) {
 
 		try {
-			// last simple selector decided about all selector
+			// last simple selector decides about the whole selector
 			final Selector last = selector.getLastSelector();
 
-			// is element or other (wildcard)
-			final String element = last.getElementName();
-			if (element != null) {
-				// wildcard
-				if (Selector.ElementName.WILDCARD.equals(element))
-					hs.add(new HolderSelector(HolderItem.OTHER, null));
-				// element
-				else
-					hs.add(new HolderSelector(HolderItem.ELEMENT, element
-							.toLowerCase()));
+			// 1. ID is most selective
+			final String id = last.getIDName();
+			if (id != null && !id.isEmpty()) {
+				return new HolderSelector(HolderItem.ID, id.toLowerCase());
 			}
 
-			// is class name
+			// 2. Class name
 			final String className = last.getClassName();
-			if (className != null)
-				hs.add(new HolderSelector(HolderItem.CLASS, className
-						.toLowerCase()));
+			if (className != null && !className.isEmpty()) {
+				return new HolderSelector(HolderItem.CLASS, className.toLowerCase());
+			}
 
-			// is id
-			final String id = last.getIDName();
-			if (id != null)
-				hs.add(new HolderSelector(HolderItem.ID, id.toLowerCase()));
+			// 3. Non-wildcard element name
+			final String element = last.getElementName();
+			if (element != null && !element.isEmpty() && !Selector.ElementName.WILDCARD.equals(element)) {
+				return new HolderSelector(HolderItem.ELEMENT, element.toLowerCase());
+			}
 
-			// is in others
-			if (hs.size() == 0)
-				hs.add(new HolderSelector(HolderItem.OTHER, null));
-
-			return hs;
+			// 4. Everything else (wildcard, attribute-only, pseudo-only, etc.)
+			return OTHER_SELECTOR;
 
 		} catch (final UnsupportedOperationException e) {
 			log
 					.error("CombinedSelector does not include any selector, this should not happen!");
-			return Collections.emptyList();
+			return null;
 		}
 	}
 
@@ -884,12 +877,6 @@ public final class AnalyzerUtil {
 		}
 	}
 
-	private static void insertClassified(final Holder holder, final List<HolderSelector> hs, final OrderedRule orule) {
-		for (final HolderSelector h : hs) {
-			holder.insert(h.item, h.key, orule);
-		}
-	}
-
 	private static void classifyRuleSet(final RuleSet ruleset, final Holder rules,
 			final Counter orderCounter, final LayerNode currentLayer) {
 		final CombinedSelector[] selectors = ruleset.getSelectors();
@@ -899,7 +886,10 @@ public final class AnalyzerUtil {
 
 		final OrderedRule orule = new OrderedRule(ruleset, orderCounter.getAndIncrement(), currentLayer);
 		if (selectors.length == 1) {
-			insertClassified(rules, classifySelector(selectors[0]), orule);
+			final HolderSelector h = classifySelector(selectors[0]);
+			if (h != null) {
+				rules.insert(h.item, h.key, orule);
+			}
 			return;
 		}
 
@@ -909,42 +899,44 @@ public final class AnalyzerUtil {
 		Set<String> seenClasses = null;
 
 		for (final CombinedSelector s : selectors) {
-			for (final HolderSelector h : classifySelector(s)) {
-				switch (h.item) {
-				case OTHER:
-					if (!addedToOther) {
-						rules.insert(HolderItem.OTHER, null, orule);
-						addedToOther = true;
-					}
-					break;
-				case ELEMENT:
-					if (seenElements == null) {
-						seenElements = new HashSet<String>();
-					}
-					if (seenElements.add(h.key)) {
-						rules.insert(HolderItem.ELEMENT, h.key, orule);
-					}
-					break;
-				case ID:
-					if (seenIds == null) {
-						seenIds = new HashSet<String>();
-					}
-					if (seenIds.add(h.key)) {
-						rules.insert(HolderItem.ID, h.key, orule);
-					}
-					break;
-				case CLASS:
-					if (seenClasses == null) {
-						seenClasses = new HashSet<String>();
-					}
-					if (seenClasses.add(h.key)) {
-						rules.insert(HolderItem.CLASS, h.key, orule);
-					}
-					break;
-				default:
-					rules.insert(h.item, h.key, orule);
-					break;
+			final HolderSelector h = classifySelector(s);
+			if (h == null) {
+				continue;
+			}
+			switch (h.item) {
+			case OTHER:
+				if (!addedToOther) {
+					rules.insert(HolderItem.OTHER, null, orule);
+					addedToOther = true;
 				}
+				break;
+			case ELEMENT:
+				if (seenElements == null) {
+					seenElements = new HashSet<String>();
+				}
+				if (seenElements.add(h.key)) {
+					rules.insert(HolderItem.ELEMENT, h.key, orule);
+				}
+				break;
+			case ID:
+				if (seenIds == null) {
+					seenIds = new HashSet<String>();
+				}
+				if (seenIds.add(h.key)) {
+					rules.insert(HolderItem.ID, h.key, orule);
+				}
+				break;
+			case CLASS:
+				if (seenClasses == null) {
+					seenClasses = new HashSet<String>();
+				}
+				if (seenClasses.add(h.key)) {
+					rules.insert(HolderItem.CLASS, h.key, orule);
+				}
+				break;
+			default:
+				rules.insert(h.item, h.key, orule);
+				break;
 			}
 		}
 	}
