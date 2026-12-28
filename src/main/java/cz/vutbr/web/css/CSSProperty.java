@@ -2586,7 +2586,7 @@ public interface CSSProperty {
 
 	public enum Position implements CSSProperty {
 		STATIC("static"), RELATIVE("relative"), ABSOLUTE("absolute"), FIXED(
-				"fixed"), INHERIT("inherit"), INITIAL("initial"), UNSET("unset");
+				"fixed"), STICKY("sticky"), INHERIT("inherit"), INITIAL("initial"), UNSET("unset");
 
 		private String text;
 
