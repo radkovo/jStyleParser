@@ -1563,6 +1563,7 @@ public interface CSSProperty {
         TABLE_COLUMN_GROUP("table-column-group"), TABLE_COLUMN("table-column"),
         TABLE_CELL("table-cell"), TABLE_CAPTION("table-caption"), FLEX("flex"),
         INLINE_FLEX("inline-flex"), GRID("grid"), INLINE_GRID("inline-grid"),
+        FLOW_ROOT("flow-root"), CONTENTS("contents"),
         NONE("none"), INHERIT("inherit"), INITIAL("initial"), UNSET("unset");
 
         private String text;
