@@ -2,7 +2,7 @@ jStyleParser
 ============
 
 [![Build with Maven](https://github.com/radkovo/jStyleParser/actions/workflows/maven.yml/badge.svg)](https://github.com/radkovo/jStyleParser/actions/workflows/maven.yml)
-[![Maven Central](https://maven-badges.herokuapp.com/maven-central/net.sf.cssbox/jstyleparser/badge.png)](https://maven-badges.herokuapp.com/maven-central/net.sf.cssbox/jstyleparser)
+[![Maven Central](https://img.shields.io/maven-central/v/net.sf.cssbox/jstyleparser)](https://central.sonatype.com/artifact/net.sf.cssbox/jstyleparser)
 
 
 jStyleParser is a Java library for parsing CSS style sheets and assigning styles to the HTML or XML document elements according to the CSS 3 specifications.
