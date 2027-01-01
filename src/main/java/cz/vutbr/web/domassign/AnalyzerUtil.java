@@ -65,8 +65,21 @@ public final class AnalyzerUtil {
      * @return
      */
     public static OrderedRule[] getApplicableRules(final List<StyleSheet> sheets, final Element element, final MediaSpec mediaspec) {
+	    return getApplicableRules(sheets, element, mediaspec, CSSFactory.getElementMatcher());
+    }
+
+    /**
+     * Returns all applicable rules for an element using the specified {@link ElementMatcher}.
+     *
+     * @param sheets list of style sheets
+     * @param element the DOM element
+     * @param mediaspec the media specification
+     * @param matcher the element matcher (falls back to {@link CSSFactory#getElementMatcher()} if {@code null})
+     * @return applicable rules sorted in source order
+     */
+    public static OrderedRule[] getApplicableRules(final List<StyleSheet> sheets, final Element element, final MediaSpec mediaspec, final ElementMatcher matcher) {
 	    final Holder rules = getClassifiedRules(sheets, mediaspec);
-	    return getApplicableRules(element, rules, null);
+	    return getApplicableRules(element, rules, null, matcher);
     }
 
     public static Holder getClassifiedRules(final List<StyleSheet> sheets, final MediaSpec mediaspec) {
@@ -102,12 +115,28 @@ public final class AnalyzerUtil {
 
 	public static OrderedRule[] getApplicableRules(final Element e, final Holder holder, final RuleSet[] elementRuleSets)
 	{
+        return getApplicableRules(e, holder, elementRuleSets, CSSFactory.getElementMatcher());
+	}
+
+    /**
+     * Returns all applicable rules for an element using the specified {@link ElementMatcher}.
+     *
+     * @param e the DOM element
+     * @param holder classified rules holder
+     * @param elementRuleSets optional element-level rule sets (may be {@code null})
+     * @param matcher the element matcher (falls back to {@link CSSFactory#getElementMatcher()} if {@code null})
+     * @return applicable rules sorted in source order, with {@code elementRuleSets} appended
+     */
+	public static OrderedRule[] getApplicableRules(final Element e, final Holder holder, final RuleSet[] elementRuleSets, final ElementMatcher matcher)
+	{
+        final ElementMatcher effectiveMatcher = (matcher != null) ? matcher : CSSFactory.getElementMatcher();
+
         // create set of possible candidates applicable to given element
         // set is automatically filtered to not contain duplicates
         final Set<OrderedRule> candidates = new HashSet<OrderedRule>();
 
         // match element classes
-        for (final String cname : CSSFactory.getElementMatcher().elementClasses(e)) {
+        for (final String cname : effectiveMatcher.elementClasses(e)) {
             // holder contains rule with given class
             final List<OrderedRule> classRules = holder.get(HolderItem.CLASS, cname.toLowerCase());
             if (classRules != null)
@@ -116,7 +145,7 @@ public final class AnalyzerUtil {
         // log.trace("After CLASSes {} total candidates.", candidates.size());
 
         // match IDs
-        final String id = CSSFactory.getElementMatcher().elementID(e);
+        final String id = effectiveMatcher.elementID(e);
         if (id != null && id.length() != 0) {
             final List<OrderedRule> idRules = holder.get(HolderItem.ID, id.toLowerCase());
             if (idRules != null)
@@ -125,7 +154,7 @@ public final class AnalyzerUtil {
         // log.trace("After IDs {} total candidates.", candidates.size());
         
         // match elements
-        final String name = CSSFactory.getElementMatcher().elementName(e);
+        final String name = effectiveMatcher.elementName(e);
         if (name != null) {
             final List<OrderedRule> nameRules = holder.get(HolderItem.ELEMENT, name.toLowerCase());
             if (nameRules != null)
@@ -564,23 +593,27 @@ public final class AnalyzerUtil {
             
             // for all selectors inside
             for (final CombinedSelector s : rule.getSelectors()) {
-                
+                if (s.isEmpty()) {
+                    continue;
+                }
+
+                final PseudoElementType ptype = s.getPseudoElementType();
+                if (ptype != pseudo) {
+                    continue;
+                }
+
                 if (!AnalyzerUtil.matchSelector(s, e, matcher, matchCond)) {
                     log.trace("CombinedSelector \"{}\" NOT matched!", s);
                     continue;
                 }
 
                 log.trace("CombinedSelector \"{}\" matched", s);
-                
-                final PseudoElementType ptype = s.getPseudoElementType();
-                if (ptype == pseudo)
-                {
-                    // add to the resulting list
-                    final CombinedSelector.Specificity spec = s.computeSpecificity();
-                    final int layerOrder = orule.getLayerOrder();
-                    for (final Declaration d : rule)
-                        eldecl.add(new AssignedDeclaration(d, spec, origin, layerOrder));
-                }
+
+                // add to the resulting list
+                final CombinedSelector.Specificity spec = s.computeSpecificity();
+                final int layerOrder = orule.getLayerOrder();
+                for (final Declaration d : rule)
+                    eldecl.add(new AssignedDeclaration(d, spec, origin, layerOrder));
             }
         }
 
@@ -774,54 +807,47 @@ public final class AnalyzerUtil {
         return retval;
     }
     
-	/**
-	 * Classify CSS rule according its selector for to be of specified item(s)
-	 * 
-	 * @param selector
-	 *            CombinedSelector of rules
-	 * @return List of HolderSelectors to which selectors conforms
-	 */
-	private static List<HolderSelector> classifySelector(final CombinedSelector selector) {
+	private static final HolderSelector OTHER_SELECTOR = new HolderSelector(HolderItem.OTHER, null);
 
-		final List<HolderSelector> hs = new ArrayList<HolderSelector>();
+	/**
+	 * Classifies a combined selector into its single most-selective holder bucket:
+	 * ID &gt; CLASS &gt; non-wildcard ELEMENT &gt; OTHER.
+	 *
+	 * @param selector
+	 *            CombinedSelector of a rule
+	 * @return HolderSelector for the single most-selective bucket, or {@code null} if empty
+	 */
+	private static HolderSelector classifySelector(final CombinedSelector selector) {
 
 		try {
-			// last simple selector decided about all selector
+			// last simple selector decides about the whole selector
 			final Selector last = selector.getLastSelector();
 
-			// is element or other (wildcard)
-			final String element = last.getElementName();
-			if (element != null) {
-				// wildcard
-				if (Selector.ElementName.WILDCARD.equals(element))
-					hs.add(new HolderSelector(HolderItem.OTHER, null));
-				// element
-				else
-					hs.add(new HolderSelector(HolderItem.ELEMENT, element
-							.toLowerCase()));
+			// 1. ID is most selective
+			final String id = last.getIDName();
+			if (id != null && !id.isEmpty()) {
+				return new HolderSelector(HolderItem.ID, id.toLowerCase());
 			}
 
-			// is class name
+			// 2. Class name
 			final String className = last.getClassName();
-			if (className != null)
-				hs.add(new HolderSelector(HolderItem.CLASS, className
-						.toLowerCase()));
+			if (className != null && !className.isEmpty()) {
+				return new HolderSelector(HolderItem.CLASS, className.toLowerCase());
+			}
 
-			// is id
-			final String id = last.getIDName();
-			if (id != null)
-				hs.add(new HolderSelector(HolderItem.ID, id.toLowerCase()));
+			// 3. Non-wildcard element name
+			final String element = last.getElementName();
+			if (element != null && !element.isEmpty() && !Selector.ElementName.WILDCARD.equals(element)) {
+				return new HolderSelector(HolderItem.ELEMENT, element.toLowerCase());
+			}
 
-			// is in others
-			if (hs.size() == 0)
-				hs.add(new HolderSelector(HolderItem.OTHER, null));
-
-			return hs;
+			// 4. Everything else (wildcard, attribute-only, pseudo-only, etc.)
+			return OTHER_SELECTOR;
 
 		} catch (final UnsupportedOperationException e) {
 			log
 					.error("CombinedSelector does not include any selector, this should not happen!");
-			return Collections.emptyList();
+			return null;
 		}
 	}
 
@@ -880,10 +906,68 @@ public final class AnalyzerUtil {
 		}
 	}
 
-	private static void insertClassified(final Holder holder, final List<HolderSelector> hs, final RuleSet value,
-			final Counter orderCounter, final LayerNode layerNode) {
-		for (final HolderSelector h : hs)
-			holder.insert(h.item, h.key, new OrderedRule(value, orderCounter.getAndIncrement(), layerNode));
+	private static void classifyRuleSet(final RuleSet ruleset, final Holder rules,
+			final Counter orderCounter, final LayerNode currentLayer) {
+		final CombinedSelector[] selectors = ruleset.getSelectors();
+		if (selectors == null || selectors.length == 0) {
+			return;
+		}
+
+		final OrderedRule orule = new OrderedRule(ruleset, orderCounter.getAndIncrement(), currentLayer);
+		if (selectors.length == 1) {
+			final HolderSelector h = classifySelector(selectors[0]);
+			if (h != null) {
+				rules.insert(h.item, h.key, orule);
+			}
+			return;
+		}
+
+		boolean addedToOther = false;
+		Set<String> seenElements = null;
+		Set<String> seenIds = null;
+		Set<String> seenClasses = null;
+
+		for (final CombinedSelector s : selectors) {
+			final HolderSelector h = classifySelector(s);
+			if (h == null) {
+				continue;
+			}
+			switch (h.item) {
+			case OTHER:
+				if (!addedToOther) {
+					rules.insert(HolderItem.OTHER, null, orule);
+					addedToOther = true;
+				}
+				break;
+			case ELEMENT:
+				if (seenElements == null) {
+					seenElements = new HashSet<String>();
+				}
+				if (seenElements.add(h.key)) {
+					rules.insert(HolderItem.ELEMENT, h.key, orule);
+				}
+				break;
+			case ID:
+				if (seenIds == null) {
+					seenIds = new HashSet<String>();
+				}
+				if (seenIds.add(h.key)) {
+					rules.insert(HolderItem.ID, h.key, orule);
+				}
+				break;
+			case CLASS:
+				if (seenClasses == null) {
+					seenClasses = new HashSet<String>();
+				}
+				if (seenClasses.add(h.key)) {
+					rules.insert(HolderItem.CLASS, h.key, orule);
+				}
+				break;
+			default:
+				rules.insert(h.item, h.key, orule);
+				break;
+			}
+		}
 	}
 
 	/**
@@ -895,10 +979,7 @@ public final class AnalyzerUtil {
 		for (final Rule<?> rule : ruleList) {
 			// this rule conforms to all media
 			if (rule instanceof RuleSet) {
-				final RuleSet ruleset = (RuleSet) rule;
-				for (final CombinedSelector s : ruleset.getSelectors()) {
-					insertClassified(rules, classifySelector(s), ruleset, orderCounter, currentLayer);
-				}
+				classifyRuleSet((RuleSet) rule, rules, orderCounter, currentLayer);
 			}
 			// this rule conforms to different media
 			else if (rule instanceof RuleMedia) {

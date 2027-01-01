@@ -1,8 +1,14 @@
 package test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Date;
 
 import org.junit.BeforeClass;
@@ -96,6 +102,92 @@ public class ElementMatcherTest {
         {
             NodeData style = decl.get((Element) items.item(i));
             assertEquals(msg + " : line " + (i+1), expect[i], style.getValue(TermColor.class, "color"));
+        }
+    }
+
+    @Test(timeout = 1000)
+    public void matchesClassEmptyAndNullDoesNotLoop() throws SAXException, IOException {
+        String html = "<!DOCTYPE html><html><body>"
+                + "<div id=\"target\" class=\"a b\"></div>"
+                + "<div id=\"empty\" class=\"\"></div>"
+                + "<div id=\"none\"></div>"
+                + "</body></html>";
+        DOMSource ds = new DOMSource(new ByteArrayInputStream(html.getBytes(StandardCharsets.UTF_8)));
+        Document doc = ds.parse();
+        ElementMap elements = new ElementMap(doc);
+        Element target = elements.getElementById("target");
+        Element empty = elements.getElementById("empty");
+        Element none = elements.getElementById("none");
+
+        ElementMatcher[] matchers = {
+            new ElementMatcherSafeCS(),
+            new ElementMatcherSafeStd(),
+            new ElementMatcherSafeCI(),
+            new ElementMatcherSimpleCS(),
+            new ElementMatcherSimpleStd(),
+            new ElementMatcherSimpleCI()
+        };
+
+        for (ElementMatcher matcher : matchers) {
+            String name = matcher.getClass().getSimpleName();
+            for (Element el : new Element[] { target, empty, none }) {
+                assertFalse(name + " empty className on #" + el.getAttribute("id"), matcher.matchesClass(el, ""));
+                assertFalse(name + " null className on #" + el.getAttribute("id"), matcher.matchesClass(el, null));
+            }
+            assertTrue(name + " matches class a", matcher.matchesClass(target, "a"));
+            assertTrue(name + " matches class b", matcher.matchesClass(target, "b"));
+        }
+    }
+
+    @Test
+    public void elementClassesTokenizesAllWhitespace() throws SAXException, IOException {
+        String html = "<!DOCTYPE html><html><body>"
+                + "<div id=\"ws\"></div>"
+                + "<div id=\"blank\"></div>"
+                + "<div id=\"none\"></div>"
+                + "</body></html>";
+        DOMSource ds = new DOMSource(new ByteArrayInputStream(html.getBytes(StandardCharsets.UTF_8)));
+        Document doc = ds.parse();
+        ElementMap elements = new ElementMap(doc);
+        Element ws = elements.getElementById("ws");
+        Element blank = elements.getElementById("blank");
+        Element none = elements.getElementById("none");
+
+        // Set via DOM API so \r is preserved verbatim alongside \t, \n, and \f
+        ws.setAttribute("class", "  Alpha\tbeta\ngamma\rdelta\fepsilon  ");
+        blank.setAttribute("class", " \t\n\r\f ");
+
+        ElementMatcher[] csMatchers = {
+            new ElementMatcherSafeCS(),
+            new ElementMatcherSafeStd(),
+            new ElementMatcherSimpleCS(),
+            new ElementMatcherSimpleStd()
+        };
+        for (ElementMatcher matcher : csMatchers) {
+            String name = matcher.getClass().getSimpleName();
+            assertEquals(name, Arrays.asList("Alpha", "beta", "gamma", "delta", "epsilon"),
+                    new ArrayList<>(matcher.elementClasses(ws)));
+            assertTrue(name + " blank", matcher.elementClasses(blank).isEmpty());
+            assertTrue(name + " none", matcher.elementClasses(none).isEmpty());
+            assertTrue(name + " Alpha", matcher.matchesClass(ws, "Alpha"));
+            assertFalse(name + " alpha", matcher.matchesClass(ws, "alpha"));
+            assertTrue(name + " beta", matcher.matchesClass(ws, "beta"));
+            assertTrue(name + " epsilon", matcher.matchesClass(ws, "epsilon"));
+        }
+
+        ElementMatcher[] ciMatchers = {
+            new ElementMatcherSafeCI(),
+            new ElementMatcherSimpleCI()
+        };
+        for (ElementMatcher matcher : ciMatchers) {
+            String name = matcher.getClass().getSimpleName();
+            assertEquals(name, Arrays.asList("alpha", "beta", "gamma", "delta", "epsilon"),
+                    new ArrayList<>(matcher.elementClasses(ws)));
+            assertTrue(name + " blank", matcher.elementClasses(blank).isEmpty());
+            assertTrue(name + " none", matcher.elementClasses(none).isEmpty());
+            assertTrue(name + " Alpha", matcher.matchesClass(ws, "Alpha"));
+            assertTrue(name + " alpha", matcher.matchesClass(ws, "alpha"));
+            assertTrue(name + " beta", matcher.matchesClass(ws, "beta"));
         }
     }
     
